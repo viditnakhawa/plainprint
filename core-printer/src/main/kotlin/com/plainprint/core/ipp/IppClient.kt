@@ -1,0 +1,407 @@
+package com.plainprint.core.ipp
+
+import com.plainprint.core.model.*
+import com.plainprint.core.net.LanHttpClientFactory
+import com.plainprint.core.util.ErrorTranslator
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.IOException
+import java.util.concurrent.atomic.AtomicInteger
+
+class IppException(message: String, val statusCode: Int? = null, cause: Throwable? = null) :
+    IOException(message, cause)
+
+/**
+ * Pure Kotlin IPP Everywhere / AirPrint client over HTTP/HTTPS.
+ */
+class IppClient(
+    private val httpClient: OkHttpClient = LanHttpClientFactory.create(),
+    private val requestingUserName: String = "PlainPrint"
+) {
+    private val requestIdCounter = AtomicInteger(1)
+    private val ippMediaType = "application/ipp".toMediaType()
+
+    suspend fun getPrinterStatus(printer: DiscoveredPrinter): Result<PrinterStatus> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val requestMsg = baseMessage(
+                    operation = IppOperation.GET_PRINTER_ATTRIBUTES,
+                    printerUri = printer.ippUri
+                ).apply {
+                    addOpStrings(
+                        "requested-attributes",
+                        IppTag.KEYWORD,
+                        listOf(
+                            "printer-state",
+                            "printer-state-reasons",
+                            "printer-state-message",
+                            "printer-make-and-model",
+                            "printer-firmware-string-version",
+                            "marker-names",
+                            "marker-levels",
+                            "marker-low-levels",
+                            "marker-colors",
+                            "marker-types",
+                            "media-supported",
+                            "media-default",
+                            "sides-supported",
+                            "color-supported",
+                            "print-quality-supported",
+                            "document-format-supported",
+                            "operations-supported"
+                        )
+                    )
+                }
+
+                val response = execute(printer.ippHttpUrl, requestMsg)
+                if (!response.isSuccess) {
+                    throw IppException(
+                        ErrorTranslator.ippStatusToMessage(response.statusCode),
+                        response.statusCode
+                    )
+                }
+                parsePrinterStatus(response)
+            }
+        }
+
+    suspend fun validateJob(
+        printer: DiscoveredPrinter,
+        options: PrintJobOptions
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val msg = buildPrintMessage(
+                operation = IppOperation.VALIDATE_JOB,
+                printerUri = printer.ippUri,
+                options = options,
+                documentBytes = null
+            )
+            val response = execute(printer.ippHttpUrl, msg)
+            if (!response.isSuccess) {
+                throw IppException(
+                    ErrorTranslator.ippStatusToMessage(response.statusCode),
+                    response.statusCode
+                )
+            }
+        }
+    }
+
+    suspend fun printJob(
+        printer: DiscoveredPrinter,
+        documentBytes: ByteArray,
+        options: PrintJobOptions
+    ): Result<PrintJobStatus> = withContext(Dispatchers.IO) {
+        runCatching {
+            val msg = buildPrintMessage(
+                operation = IppOperation.PRINT_JOB,
+                printerUri = printer.ippUri,
+                options = options,
+                documentBytes = documentBytes
+            )
+            val response = execute(printer.ippHttpUrl, msg)
+            if (!response.isSuccess) {
+                throw IppException(
+                    ErrorTranslator.ippStatusToMessage(response.statusCode),
+                    response.statusCode
+                )
+            }
+            val jobId = response.jobAttributes["job-id"]?.firstInt ?: -1
+            val jobUri = response.jobAttributes["job-uri"]?.firstString
+            val rawJobState = response.jobAttributes["job-state"]?.firstInt ?: 3
+            val state = ErrorTranslator.mapJobState(rawJobState)
+            val reasons = response.jobAttributes["job-state-reasons"]?.allStrings ?: emptyList()
+            val pages = response.jobAttributes["job-impressions-completed"]?.firstInt ?: 0
+            PrintJobStatus(
+                jobId = jobId,
+                jobUri = jobUri,
+                state = state,
+                stateMessage = ErrorTranslator.formatJobMessage(state, reasons, pages),
+                reasons = reasons,
+                pagesCompleted = pages
+            )
+        }
+    }
+
+    suspend fun getJobStatus(
+        printer: DiscoveredPrinter,
+        jobId: Int,
+        jobUri: String? = null
+    ): Result<PrintJobStatus> = withContext(Dispatchers.IO) {
+        runCatching {
+            val msg = IppMessage(
+                operationOrStatus = IppOperation.GET_JOB_ATTRIBUTES,
+                requestId = requestIdCounter.getAndIncrement()
+            ).apply {
+                addOpString("attributes-charset", IppTag.CHARSET, "utf-8")
+                addOpString("attributes-natural-language", IppTag.NATURAL_LANGUAGE, "en")
+                if (!jobUri.isNullOrBlank()) {
+                    addOpString("job-uri", IppTag.URI, jobUri)
+                } else {
+                    addOpString("printer-uri", IppTag.URI, printer.ippUri)
+                    operationAttributes["job-id"] = IppAttribute(
+                        "job-id",
+                        mutableListOf(IppValue.IntVal(jobId))
+                    )
+                }
+                addOpString("requesting-user-name", IppTag.NAME_WITHOUT_LANGUAGE, requestingUserName)
+                addOpStrings(
+                    "requested-attributes",
+                    IppTag.KEYWORD,
+                    listOf("job-id", "job-uri", "job-state", "job-state-reasons", "job-impressions-completed")
+                )
+            }
+            val response = execute(printer.ippHttpUrl, msg)
+            if (!response.isSuccess) {
+                throw IppException(
+                    ErrorTranslator.ippStatusToMessage(response.statusCode),
+                    response.statusCode
+                )
+            }
+            val rawState = response.jobAttributes["job-state"]?.firstInt ?: 0
+            val state = ErrorTranslator.mapJobState(rawState)
+            val reasons = response.jobAttributes["job-state-reasons"]?.allStrings ?: emptyList()
+            val pages = response.jobAttributes["job-impressions-completed"]?.firstInt ?: 0
+            PrintJobStatus(
+                jobId = response.jobAttributes["job-id"]?.firstInt ?: jobId,
+                jobUri = response.jobAttributes["job-uri"]?.firstString ?: jobUri,
+                state = state,
+                stateMessage = ErrorTranslator.formatJobMessage(state, reasons, pages),
+                reasons = reasons,
+                pagesCompleted = pages
+            )
+        }
+    }
+
+    suspend fun cancelJob(
+        printer: DiscoveredPrinter,
+        jobId: Int,
+        jobUri: String? = null
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val msg = IppMessage(
+                operationOrStatus = IppOperation.CANCEL_JOB,
+                requestId = requestIdCounter.getAndIncrement()
+            ).apply {
+                addOpString("attributes-charset", IppTag.CHARSET, "utf-8")
+                addOpString("attributes-natural-language", IppTag.NATURAL_LANGUAGE, "en")
+                if (!jobUri.isNullOrBlank()) {
+                    addOpString("job-uri", IppTag.URI, jobUri)
+                } else {
+                    addOpString("printer-uri", IppTag.URI, printer.ippUri)
+                    operationAttributes["job-id"] = IppAttribute(
+                        "job-id",
+                        mutableListOf(IppValue.IntVal(jobId))
+                    )
+                }
+                addOpString("requesting-user-name", IppTag.NAME_WITHOUT_LANGUAGE, requestingUserName)
+            }
+            val response = execute(printer.ippHttpUrl, msg)
+            if (!response.isSuccess) {
+                throw IppException(
+                    ErrorTranslator.ippStatusToMessage(response.statusCode),
+                    response.statusCode
+                )
+            }
+        }
+    }
+
+    private fun buildPrintMessage(
+        operation: Short,
+        printerUri: String,
+        options: PrintJobOptions,
+        documentBytes: ByteArray?
+    ): IppMessage {
+        return IppMessage(
+            operationOrStatus = operation,
+            requestId = requestIdCounter.getAndIncrement(),
+            documentData = documentBytes
+        ).apply {
+            // RFC 8011 mandates charset, natural-language, printer-uri as the first 3 operation attributes
+            addOpString("attributes-charset", IppTag.CHARSET, "utf-8")
+            addOpString("attributes-natural-language", IppTag.NATURAL_LANGUAGE, "en")
+            addOpString("printer-uri", IppTag.URI, printerUri)
+            addOpString("requesting-user-name", IppTag.NAME_WITHOUT_LANGUAGE, requestingUserName)
+            addOpString("job-name", IppTag.NAME_WITHOUT_LANGUAGE, options.jobName.take(127))
+            addOpString("document-format", IppTag.MIME_MEDIA_TYPE, options.documentFormat)
+
+            // Job template attributes
+            jobAttributes["copies"] = IppAttribute(
+                "copies",
+                mutableListOf(IppValue.IntVal(options.copies.coerceIn(1, 99)))
+            )
+            jobAttributes["sides"] = IppAttribute(
+                "sides",
+                mutableListOf(IppValue.StringVal(IppTag.KEYWORD, options.duplexMode.ippValue))
+            )
+            jobAttributes["print-color-mode"] = IppAttribute(
+                "print-color-mode",
+                mutableListOf(IppValue.StringVal(IppTag.KEYWORD, options.colorMode.ippValue))
+            )
+            jobAttributes["print-quality"] = IppAttribute(
+                "print-quality",
+                mutableListOf(IppValue.EnumVal(options.quality.ippEnum))
+            )
+            jobAttributes["media"] = IppAttribute(
+                "media",
+                mutableListOf(IppValue.StringVal(IppTag.KEYWORD, options.paperSize.ippName))
+            )
+            options.orientation.ippEnum?.let { orient ->
+                jobAttributes["orientation-requested"] = IppAttribute(
+                    "orientation-requested",
+                    mutableListOf(IppValue.EnumVal(orient))
+                )
+            }
+        }
+    }
+
+    private fun baseMessage(operation: Short, printerUri: String): IppMessage =
+        IppMessage(
+            operationOrStatus = operation,
+            requestId = requestIdCounter.getAndIncrement()
+        ).apply {
+            addOpString("attributes-charset", IppTag.CHARSET, "utf-8")
+            addOpString("attributes-natural-language", IppTag.NATURAL_LANGUAGE, "en")
+            addOpString("printer-uri", IppTag.URI, printerUri)
+            addOpString("requesting-user-name", IppTag.NAME_WITHOUT_LANGUAGE, requestingUserName)
+        }
+
+    private fun IppMessage.addOpString(name: String, tag: Byte, value: String) {
+        operationAttributes[name] = IppAttribute(name, mutableListOf(IppValue.StringVal(tag, value)))
+    }
+
+    private fun IppMessage.addOpStrings(name: String, tag: Byte, values: List<String>) {
+        operationAttributes[name] = IppAttribute(
+            name,
+            values.mapTo(mutableListOf()) { IppValue.StringVal(tag, it) }
+        )
+    }
+
+    private fun execute(url: String, message: IppMessage): IppMessage {
+        val bodyBytes = IppCodec.encode(message)
+        val request = Request.Builder()
+            .url(url)
+            .post(bodyBytes.toRequestBody(ippMediaType))
+            .header("Accept", "application/ipp")
+            .build()
+
+        httpClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+                throw IppException("HTTP ${response.code}: ${response.message}", response.code)
+            }
+            val respBytes = response.body?.bytes()
+                ?: throw IppException("Empty response from printer")
+            if (respBytes.size < 8) {
+                throw IppException("Truncated IPP response (${respBytes.size} bytes)")
+            }
+            return IppCodec.decode(respBytes)
+        }
+    }
+
+    companion object {
+        internal fun parsePrinterStatus(message: IppMessage): PrinterStatus {
+            val attrs = message.printerAttributes
+            val rawState = attrs["printer-state"]?.firstInt ?: 0
+            val rawReasons = attrs["printer-state-reasons"]?.allStrings ?: emptyList()
+            val state = ErrorTranslator.mapPrinterState(rawState, rawReasons)
+            val makeAndModel = attrs["printer-make-and-model"]?.firstString
+            val firmware = attrs["printer-firmware-string-version"]?.firstString
+
+            val markerNames = attrs["marker-names"]?.allStrings ?: emptyList()
+            val markerLevels = attrs["marker-levels"]?.allInts ?: emptyList()
+            val markerLowLevels = attrs["marker-low-levels"]?.allInts ?: emptyList()
+            val markerColors = attrs["marker-colors"]?.allStrings ?: emptyList()
+            val markerTypes = attrs["marker-types"]?.allStrings ?: emptyList()
+
+            val markers = markerNames.mapIndexed { index, name ->
+                val rawColor = markerColors.getOrNull(index)
+                InkMarker(
+                    name = name,
+                    levelPercent = markerLevels.getOrElse(index) { -1 },
+                    lowLevelThreshold = markerLowLevels.getOrElse(index) { 15 }.coerceAtLeast(1),
+                    colorHex = normalizeMarkerColor(name, rawColor),
+                    supplyType = markerTypes.getOrElse(index) { "ink" }
+                )
+            }
+
+            val mediaRaw = attrs["media-supported"]?.allStrings ?: emptyList()
+            val parsedMedia = mediaRaw.mapNotNull { PaperSize.fromIppName(it) }
+                .distinctBy { it.ippName }
+                .ifEmpty { listOf(PaperSize.A4, PaperSize.LETTER) }
+                .sortedWith(
+                    compareBy<PaperSize> {
+                        when (it.ippName) {
+                            PaperSize.A4.ippName -> 0
+                            PaperSize.LETTER.ippName -> 1
+                            PaperSize.LEGAL.ippName -> 2
+                            PaperSize.A5.ippName -> 3
+                            PaperSize.PHOTO_4X6.ippName -> 4
+                            else -> 10
+                        }
+                    }.thenBy { it.displayName }
+                )
+
+            val defaultMediaName = attrs["media-default"]?.firstString
+            val defaultPaper = parsedMedia.firstOrNull { it.ippName == defaultMediaName }
+                ?: parsedMedia.firstOrNull { it.ippName == PaperSize.A4.ippName }
+                ?: parsedMedia.first()
+
+            val supportsColor = attrs["color-supported"]?.values?.firstOrNull()
+                ?.let { (it as? IppValue.BoolVal)?.value } ?: true
+
+            val sidesRaw = attrs["sides-supported"]?.allStrings ?: emptyList()
+            val supportedSides = DuplexMode.entries.filter { mode ->
+                sidesRaw.isEmpty() || sidesRaw.contains(mode.ippValue)
+            }.ifEmpty { listOf(DuplexMode.NONE) }
+
+            val qualityRaw = attrs["print-quality-supported"]?.allInts ?: emptyList()
+            val supportedQualities = PrintQuality.entries.filter { q ->
+                qualityRaw.isEmpty() || qualityRaw.contains(q.ippEnum)
+            }.ifEmpty { listOf(PrintQuality.NORMAL) }
+
+            val formats = attrs["document-format-supported"]?.allStrings
+                ?.ifEmpty { listOf("application/pdf", "image/jpeg") }
+                ?: listOf("application/pdf", "image/jpeg")
+
+            val ops = attrs["operations-supported"]?.allInts ?: emptyList()
+            val supportsCancel = ops.isEmpty() || ops.contains(IppOperation.CANCEL_JOB.toInt())
+
+            val friendly = ErrorTranslator.formatPrinterMessage(state, rawReasons)
+
+            return PrinterStatus(
+                state = state,
+                rawStateCode = rawState,
+                rawReasons = rawReasons,
+                friendlyMessage = friendly,
+                makeAndModel = makeAndModel,
+                firmwareInfo = firmware,
+                markers = markers,
+                capabilities = PrinterCapabilities(
+                    supportedPaperSizes = parsedMedia,
+                    defaultPaperSize = defaultPaper,
+                    supportsColor = supportsColor,
+                    supportedSides = supportedSides,
+                    supportedQualities = supportedQualities,
+                    supportedFormats = formats,
+                    supportsCancelJob = supportsCancel
+                )
+            )
+        }
+
+        private fun normalizeMarkerColor(name: String, rawColor: String?): String {
+            if (!rawColor.isNullOrBlank() && Regex("""^#[0-9a-fA-F]{6}$""").matches(rawColor.trim())) {
+                return rawColor.trim()
+            }
+            val lower = name.lowercase()
+            return when {
+                "cyan" in lower -> "#00AEEF"
+                "magenta" in lower -> "#EC008C"
+                "yellow" in lower -> "#FFD200"
+                "black" in lower || "gt53" in lower -> "#1F2937"
+                else -> "#6B7280"
+            }
+        }
+    }
+}
