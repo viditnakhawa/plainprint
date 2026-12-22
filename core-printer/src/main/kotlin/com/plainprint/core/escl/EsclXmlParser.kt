@@ -112,9 +112,17 @@ object EsclXmlParser {
     private fun parseXml(xml: String): Document {
         val factory = DocumentBuilderFactory.newInstance().apply {
             isNamespaceAware = true
-            setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+            runCatching { isXIncludeAware = false }
+            runCatching { isExpandEntityReferences = false }
+            runCatching { setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) }
+            runCatching { setFeature("http://xml.org/sax/features/external-general-entities", false) }
+            runCatching { setFeature("http://xml.org/sax/features/external-parameter-entities", false) }
+            runCatching { setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false) }
         }
-        return factory.newDocumentBuilder().parse(ByteArrayInputStream(xml.toByteArray(Charsets.UTF_8)))
+        val builder = factory.newDocumentBuilder().apply {
+            setEntityResolver { _, _ -> org.xml.sax.InputSource(java.io.StringReader("")) }
+        }
+        return builder.parse(ByteArrayInputStream(xml.toByteArray(Charsets.UTF_8)))
     }
 
     private fun localNameOf(node: Node): String =

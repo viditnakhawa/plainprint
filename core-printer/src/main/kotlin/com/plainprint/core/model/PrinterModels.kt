@@ -130,7 +130,9 @@ data class PrinterCapabilities(
     val supportedSides: List<DuplexMode> = listOf(DuplexMode.NONE, DuplexMode.LONG_EDGE, DuplexMode.SHORT_EDGE),
     val supportedQualities: List<PrintQuality> = listOf(PrintQuality.DRAFT, PrintQuality.NORMAL, PrintQuality.BEST),
     val supportedFormats: List<String> = listOf("application/pdf", "image/jpeg", "image/pwg-raster"),
-    val supportsCancelJob: Boolean = true
+    val supportsCancelJob: Boolean = true,
+    val pwgResolutionsDpi: List<Int> = emptyList(),
+    val pwgSheetBack: String = "normal"
 ) {
     val supportsDuplex: Boolean
         get() = supportedSides.any { it != DuplexMode.NONE }
@@ -157,7 +159,10 @@ data class PrintJobOptions(
     val orientation: PageOrientation = PageOrientation.AUTO,
     val quality: PrintQuality = PrintQuality.NORMAL,
     val pageRangeText: String = "",
-    val documentFormat: String = "application/pdf"
+    val documentFormat: String = "application/pdf",
+    val marginMm: Int = 0,
+    val scalePercent: Int = 100,
+    val fitToPage: Boolean = true
 )
 
 enum class JobState {
