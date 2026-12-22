@@ -2,7 +2,7 @@
 
 A fast, **no-nonsense Android print & scan app** with zero logins, zero ads, and no proprietary vendor SDKs. Built on open, driverless network standards (**mDNS + IPP Everywhere + eSCL/AirScan**) — targeted at the **HP Smart Tank 750** and compatible with most modern Wi-Fi printers and MFPs.
 
-> **Status:** Phase 2 complete — pure-Kotlin protocol & layout engine unit-tested (`13/13` passing) and debug APK built (`app-android-debug.apk`).
+> **Status:** Phase 2 + Material 3 Expressive UI complete — pure-Kotlin protocol & layout engine unit-tested (`13/13` passing) and minimal sideload APK (`~1.7 MB`) built via R8 shrinking.
 
 ---
 
@@ -88,10 +88,13 @@ plainprint/
         ├── data/                 # PrinterStore (DataStore persistence + saved signature)
         ├── documents/            # DocumentProcessor (PDF/image prep, export, share)
         ├── editor/               # EditorEngine (crop, auto-trim, cleanup filters, annotations, sheet composition)
-        ├── ui/screens/           # Home, PrinterSetup, Print, Scan, Editor
-        ├── ui/theme/             # Material 3 Light/Dark theme
+        ├── ui/
+        │   ├── components/       # Floating pills, bouncy spring buttons, DocumentPaperFrame
+        │   ├── icons/            # Lightweight inline Material vectors (AppIcons)
+        │   ├── screens/          # Home, PrinterSetup, Print, Scan, Editor
+        │   └── theme/            # Material 3 Expressive Light/Dark theme
         ├── MainViewModel.kt      # State & protocol/editor orchestration
-        └── MainActivity.kt       # Navigation & Share Sheet handling
+        └── MainActivity.kt       # Fluid NavHost transitions & Share Sheet handling
 ```
 
 ---
@@ -102,13 +105,13 @@ Open the root folder in **Android Studio**, or build from the command line (JDK 
 
 ```bash
 # Run pure-Kotlin IPP, eSCL & Layout unit tests
-gradle :core-printer:test
+./gradlew :core-printer:test
 
-# Build the debug APK
-gradle :app-android:assembleDebug
+# Build the minimal (~1.7 MB) R8-shrunk sideload APK
+./gradlew :app-android:assemblePreview
 ```
 
-Debug APK output: `app-android/build/outputs/apk/debug/app-android-debug.apk`
+Minimal APK output: `app-android/build/outputs/apk/preview/app-android-preview.apk`
 
 ---
 

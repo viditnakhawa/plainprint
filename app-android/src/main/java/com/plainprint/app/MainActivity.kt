@@ -10,10 +10,18 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.*
@@ -152,7 +160,14 @@ private fun PlainPrintApp(viewModel: MainViewModel) {
     }
 
     Scaffold(
-        snackbarHost = { SnackbarHost(snackbarHostState) }
+        snackbarHost = {
+            SnackbarHost(snackbarHostState) { data ->
+                Snackbar(
+                    snackbarData = data,
+                    shape = CircleShape
+                )
+            }
+        }
     ) { innerPadding ->
         Box(
             modifier = Modifier
@@ -161,7 +176,25 @@ private fun PlainPrintApp(viewModel: MainViewModel) {
         ) {
             NavHost(
                 navController = navController,
-                startDestination = Routes.HOME
+                startDestination = Routes.HOME,
+                enterTransition = {
+                    slideInHorizontally(initialOffsetX = { it / 6 }, animationSpec = tween(280)) +
+                        fadeIn(animationSpec = tween(240)) +
+                        scaleIn(initialScale = 0.96f, animationSpec = tween(280))
+                },
+                exitTransition = {
+                    slideOutHorizontally(targetOffsetX = { -it / 10 }, animationSpec = tween(240)) +
+                        fadeOut(animationSpec = tween(180))
+                },
+                popEnterTransition = {
+                    slideInHorizontally(initialOffsetX = { -it / 10 }, animationSpec = tween(260)) +
+                        fadeIn(animationSpec = tween(240)) +
+                        scaleIn(initialScale = 0.97f, animationSpec = tween(260))
+                },
+                popExitTransition = {
+                    slideOutHorizontally(targetOffsetX = { it / 6 }, animationSpec = tween(240)) +
+                        fadeOut(animationSpec = tween(180))
+                }
             ) {
                 composable(Routes.HOME) {
                     HomeScreen(

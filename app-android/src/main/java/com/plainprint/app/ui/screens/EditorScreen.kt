@@ -1,6 +1,11 @@
 package com.plainprint.app.ui.screens
 
 import android.graphics.Bitmap
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -11,14 +16,9 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.rounded.RotateRight
-import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -40,8 +40,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.plainprint.app.MainUiState
-import com.plainprint.app.editor.EditablePage
 import com.plainprint.app.editor.EditorEngine
+import com.plainprint.app.ui.components.*
+import com.plainprint.app.ui.icons.AppIcons
 import com.plainprint.core.model.*
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -56,7 +57,7 @@ private enum class EditorTab(val label: String) {
     ANNOTATE("Sign/Text")
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EditorScreen(
     state: MainUiState,
@@ -113,12 +114,8 @@ fun EditorScreen(
     }
 
     LaunchedEffect(activeTab) {
-        if (activeTab != EditorTab.CROP && isCroppingMode) {
-            isCroppingMode = false
-        }
-        if (activeTab != EditorTab.ANNOTATE && isRedactingMode) {
-            isRedactingMode = false
-        }
+        if (activeTab != EditorTab.CROP && isCroppingMode) isCroppingMode = false
+        if (activeTab != EditorTab.ANNOTATE && isRedactingMode) isRedactingMode = false
         if (activeTab == EditorTab.LAYOUT && !state.editorShowSheetPreview && pages.isNotEmpty()) {
             onToggleSheetPreview(true)
         }
@@ -129,7 +126,7 @@ fun EditorScreen(
             TopAppBar(
                 title = {
                     Column {
-                        Text("Prepare & Edit", fontWeight = FontWeight.SemiBold)
+                        Text("Prepare & Edit", fontWeight = FontWeight.Bold)
                         if (pages.isNotEmpty()) {
                             Text(
                                 "${pages.size} page(s) · ${state.editorSheetCount} sheet(s) (${state.editorLayout.preset.shortLabel})",
@@ -143,16 +140,24 @@ fun EditorScreen(
                 },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                        Icon(AppIcons.ArrowBack, contentDescription = "Back")
                     }
                 },
                 actions = {
                     if (pages.isNotEmpty()) {
-                        IconButton(onClick = onSavePdf, enabled = !state.isEditorBusy) {
-                            Icon(Icons.Rounded.Download, contentDescription = "Save PDF")
-                        }
-                        IconButton(onClick = onSharePdf, enabled = !state.isEditorBusy) {
-                            Icon(Icons.Rounded.Share, contentDescription = "Share PDF")
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            modifier = Modifier.padding(end = 4.dp)
+                        ) {
+                            Row {
+                                IconButton(onClick = onSavePdf, enabled = !state.isEditorBusy) {
+                                    Icon(AppIcons.Download, contentDescription = "Save PDF")
+                                }
+                                IconButton(onClick = onSharePdf, enabled = !state.isEditorBusy) {
+                                    Icon(AppIcons.Share, contentDescription = "Share PDF")
+                                }
+                            }
                         }
                     }
                 },
@@ -161,49 +166,37 @@ fun EditorScreen(
         },
         bottomBar = {
             if (pages.isNotEmpty()) {
-                Surface(shadowElevation = 8.dp, color = MaterialTheme.colorScheme.surface) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .navigationBarsPadding()
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                FloatingPillDock {
+                    BouncyTonalPillButton(
+                        onClick = { onToggleSheetPreview(!state.editorShowSheetPreview) },
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
                     ) {
-                        OutlinedButton(
-                            onClick = { onToggleSheetPreview(!state.editorShowSheetPreview) },
-                            modifier = Modifier.height(48.dp),
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
-                            Icon(
-                                if (state.editorShowSheetPreview) Icons.Rounded.Edit else Icons.Rounded.GridView,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
+                        Icon(
+                            if (state.editorShowSheetPreview) AppIcons.Edit else AppIcons.GridView,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (state.editorShowSheetPreview) "Page" else "Sheet")
+                    }
+                    BouncyPillButton(
+                        onClick = onPrintPrepared,
+                        enabled = !state.isEditorBusy,
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp)
+                    ) {
+                        if (state.isEditorBusy) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary
                             )
-                            Spacer(Modifier.width(6.dp))
-                            Text(if (state.editorShowSheetPreview) "Page" else "Sheet")
-                        }
-                        Button(
-                            onClick = onPrintPrepared,
-                            enabled = !state.isEditorBusy,
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp),
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
-                            if (state.isEditorBusy) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(18.dp),
-                                    strokeWidth = 2.dp,
-                                    color = MaterialTheme.colorScheme.onPrimary
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Text("Preparing…")
-                            } else {
-                                Icon(Icons.Rounded.Print, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text("Print (${state.editorSheetCount} sheet)", fontWeight = FontWeight.SemiBold)
-                            }
+                            Spacer(Modifier.width(8.dp))
+                            Text("Preparing…")
+                        } else {
+                            Icon(AppIcons.Print, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Print (${state.editorSheetCount} sheet)", fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -231,131 +224,146 @@ fun EditorScreen(
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Main Preview Area
-            Card(
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = Color(0xFFE2E8F0))
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(310.dp)
-                        .padding(10.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (isCroppingMode && uncroppedPreview != null) {
-                        CropOverlayCanvas(
+            // Aspect-matched paper preview stage (no weird giant letterbox slabs)
+            Box(modifier = Modifier.fillMaxWidth()) {
+                when {
+                    isCroppingMode && uncroppedPreview != null -> {
+                        DocumentPaperFrame(
                             bitmap = uncroppedPreview!!,
-                            crop = draftCrop,
-                            onCropChange = { draftCrop = it }
-                        )
-                    } else if (state.editorShowSheetPreview) {
+                            contentDescription = "Crop preview",
+                            maxHeight = 320.dp
+                        ) {
+                            CropOverlay(
+                                crop = draftCrop,
+                                onCropChange = { draftCrop = it }
+                            )
+                        }
+                    }
+                    state.editorShowSheetPreview -> {
                         val sheetBmp = state.editorSheetPreview
                         if (sheetBmp != null) {
-                            Image(
-                                bitmap = sheetBmp.asImageBitmap(),
+                            DocumentPaperFrame(
+                                bitmap = sheetBmp,
                                 contentDescription = "Sheet layout preview",
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        } else {
-                            CircularProgressIndicator()
-                        }
-                        if (state.editorSheetCount > 1) {
-                            Row(
-                                modifier = Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .background(Color(0xCC0F172A), RoundedCornerShape(20.dp))
-                                    .padding(horizontal = 8.dp, vertical = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                maxHeight = 320.dp
                             ) {
-                                IconButton(
-                                    onClick = { onSelectSheetIndex(state.editorSheetPreviewIndex - 1) },
-                                    enabled = state.editorSheetPreviewIndex > 0,
-                                    modifier = Modifier.size(32.dp)
-                                ) {
-                                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, contentDescription = "Prev sheet", tint = Color.White)
-                                }
-                                Text(
-                                    "Sheet ${state.editorSheetPreviewIndex + 1} / ${state.editorSheetCount}",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = Color.White
-                                )
-                                IconButton(
-                                    onClick = { onSelectSheetIndex(state.editorSheetPreviewIndex + 1) },
-                                    enabled = state.editorSheetPreviewIndex < state.editorSheetCount - 1,
-                                    modifier = Modifier.size(32.dp)
-                                ) {
-                                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = "Next sheet", tint = Color.White)
+                                if (state.editorSheetCount > 1) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = Color(0xCC0F172A),
+                                        modifier = Modifier
+                                            .align(Alignment.BottomCenter)
+                                            .padding(8.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            IconButton(
+                                                onClick = { onSelectSheetIndex(state.editorSheetPreviewIndex - 1) },
+                                                enabled = state.editorSheetPreviewIndex > 0,
+                                                modifier = Modifier.size(30.dp)
+                                            ) {
+                                                Icon(AppIcons.ChevronLeft, contentDescription = "Prev sheet", tint = Color.White)
+                                            }
+                                            Text(
+                                                "Sheet ${state.editorSheetPreviewIndex + 1} / ${state.editorSheetCount}",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = Color.White
+                                            )
+                                            IconButton(
+                                                onClick = { onSelectSheetIndex(state.editorSheetPreviewIndex + 1) },
+                                                enabled = state.editorSheetPreviewIndex < state.editorSheetCount - 1,
+                                                modifier = Modifier.size(30.dp)
+                                            ) {
+                                                Icon(AppIcons.ChevronRight, contentDescription = "Next sheet", tint = Color.White)
+                                            }
+                                        }
+                                    }
                                 }
                             }
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(220.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                CircularProgressIndicator()
+                            }
                         }
-                    } else {
+                    }
+                    else -> {
                         val pageBmp = state.editorPagePreview
                         if (pageBmp != null) {
-                            if (isRedactingMode) {
-                                RedactDrawCanvas(
-                                    bitmap = pageBmp,
-                                    onBoxDrawn = { box ->
-                                        onAddRedaction(box)
-                                        isRedactingMode = false
-                                    }
-                                )
-                            } else {
-                                Image(
-                                    bitmap = pageBmp.asImageBitmap(),
-                                    contentDescription = "Edited page preview",
-                                    contentScale = ContentScale.Fit,
-                                    modifier = Modifier.fillMaxSize()
-                                )
+                            DocumentPaperFrame(
+                                bitmap = pageBmp,
+                                contentDescription = "Edited page preview",
+                                maxHeight = 320.dp
+                            ) {
+                                if (isRedactingMode) {
+                                    RedactOverlay(
+                                        onBoxDrawn = { box ->
+                                            onAddRedaction(box)
+                                            isRedactingMode = false
+                                        }
+                                    )
+                                }
                             }
                         } else {
-                            CircularProgressIndicator()
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(220.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                CircularProgressIndicator()
+                            }
                         }
                     }
+                }
 
-                    if (state.isEditorBusy) {
-                        LinearProgressIndicator(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .align(Alignment.TopCenter)
-                        )
-                    }
+                if (state.isEditorBusy) {
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                            .align(Alignment.TopCenter)
+                            .clip(CircleShape)
+                    )
                 }
             }
 
-            // Thumbnail strip + Add Page button
+            // Aspect-matched thumbnail strip + Add pill
             LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 itemsIndexed(pages, key = { _, p -> p.id }) { idx, page ->
                     val isSelected = idx == selectedIdx
                     val thumb = state.editorThumbnails[page.id]
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
+                    val thumbRatio = if (thumb != null) {
+                        (thumb.width.toFloat() / thumb.height.toFloat().coerceAtLeast(1f)).coerceIn(0.55f, 1.55f)
+                    } else 0.72f
+
+                    Surface(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .border(
-                                width = if (isSelected) 2.dp else 1.dp,
-                                color = if (isSelected) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
-                                shape = RoundedCornerShape(10.dp)
-                            )
-                            .background(MaterialTheme.colorScheme.surface)
+                            .height(78.dp)
+                            .aspectRatio(thumbRatio)
                             .clickable {
                                 isCroppingMode = false
                                 onSelectPage(idx)
-                            }
-                            .padding(4.dp)
+                            },
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color.White,
+                        shadowElevation = if (isSelected) 4.dp else 1.dp,
+                        border = BorderStroke(
+                            width = if (isSelected) 2.5.dp else 1.dp,
+                            color = if (isSelected) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.outlineVariant
+                        )
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(56.dp, 74.dp)
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(Color(0xFFF1F5F9)),
-                            contentAlignment = Alignment.Center
-                        ) {
+                        Box(modifier = Modifier.fillMaxSize()) {
                             if (thumb != null) {
                                 Image(
                                     bitmap = thumb.asImageBitmap(),
@@ -365,153 +373,164 @@ fun EditorScreen(
                                 )
                             }
                             Surface(
-                                shape = RoundedCornerShape(4.dp),
+                                shape = CircleShape,
                                 color = if (isSelected) MaterialTheme.colorScheme.primary else Color(0xAA0F172A),
                                 modifier = Modifier
                                     .align(Alignment.TopStart)
-                                    .padding(3.dp)
+                                    .padding(4.dp)
                             ) {
                                 Text(
                                     "${idx + 1}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = Color.White,
-                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                                 )
                             }
                         }
                     }
                 }
                 item {
-                    OutlinedButton(
+                    BouncyTonalPillButton(
                         onClick = onAddFiles,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.height(74.dp)
+                        modifier = Modifier.height(54.dp),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
                     ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Icon(Icons.Rounded.Add, contentDescription = null)
-                            Text("Add", style = MaterialTheme.typography.labelSmall)
+                        Icon(AppIcons.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Add")
+                    }
+                }
+            }
+
+            // Floating Pill Tool Selector
+            FloatingPillSelector(
+                items = EditorTab.entries,
+                selected = activeTab,
+                label = { it.label },
+                icon = { tab ->
+                    when (tab) {
+                        EditorTab.PAGES -> AppIcons.Layers
+                        EditorTab.CROP -> AppIcons.Crop
+                        EditorTab.CLEANUP -> AppIcons.AutoFixHigh
+                        EditorTab.LAYOUT -> AppIcons.GridView
+                        EditorTab.ANNOTATE -> AppIcons.Draw
+                    }
+                },
+                onSelect = { activeTab = it }
+            )
+
+            // Active Tool Panel with smooth fade transition
+            Surface(
+                shape = RoundedCornerShape(26.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+            ) {
+                AnimatedContent(
+                    targetState = activeTab,
+                    transitionSpec = {
+                        fadeIn(ExpressiveMotion.snappySpring()) togetherWith
+                            fadeOut(ExpressiveMotion.snappySpring())
+                    },
+                    label = "editorTabContent"
+                ) { tab ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        when (tab) {
+                            EditorTab.PAGES -> PagesTabContent(
+                                pageIndex = selectedIdx,
+                                pageCount = pages.size,
+                                onMoveLeft = { onMovePage(selectedIdx, selectedIdx - 1) },
+                                onMoveRight = { onMovePage(selectedIdx, selectedIdx + 1) },
+                                onRotate = onRotatePage,
+                                onDuplicate = { onDuplicatePage(selectedIdx) },
+                                onDelete = { onDeletePage(selectedIdx) },
+                                onAddFiles = onAddFiles,
+                                onTakePhoto = onTakePhoto
+                            )
+
+                            EditorTab.CROP -> CropTabContent(
+                                isCroppingMode = isCroppingMode,
+                                hasCrop = currentPage?.adjustments?.crop?.isFullPage == false,
+                                onEnterCropMode = {
+                                    onToggleSheetPreview(false)
+                                    isCroppingMode = true
+                                },
+                                onApplyCrop = {
+                                    onUpdateCrop(draftCrop)
+                                    isCroppingMode = false
+                                },
+                                onCancelCrop = {
+                                    draftCrop = currentPage?.adjustments?.crop ?: CropRect.FULL
+                                    isCroppingMode = false
+                                },
+                                onAutoTrim = {
+                                    isCroppingMode = false
+                                    onAutoTrim()
+                                },
+                                onResetCrop = {
+                                    draftCrop = CropRect.FULL
+                                    onUpdateCrop(CropRect.FULL)
+                                    isCroppingMode = false
+                                }
+                            )
+
+                            EditorTab.CLEANUP -> CleanupTabContent(
+                                adjustments = currentPage?.adjustments ?: PageAdjustments(),
+                                pageCount = pages.size,
+                                onSelectFilter = {
+                                    onToggleSheetPreview(false)
+                                    onUpdateFilter(it)
+                                },
+                                onApplyFilterAll = onApplyFilterAll,
+                                onToneChange = { b, c ->
+                                    onToggleSheetPreview(false)
+                                    onUpdateTone(b, c)
+                                },
+                                onReset = onResetPageAdjustments
+                            )
+
+                            EditorTab.LAYOUT -> LayoutTabContent(
+                                layout = state.editorLayout,
+                                pageCount = pages.size,
+                                onUpdateLayout = { transform ->
+                                    onUpdateLayout(transform)
+                                    onToggleSheetPreview(true)
+                                }
+                            )
+
+                            EditorTab.ANNOTATE -> AnnotateTabContent(
+                                annotations = currentPage?.annotations.orEmpty(),
+                                hasSavedSignature = state.savedSignature.isNotEmpty(),
+                                isRedactingMode = isRedactingMode,
+                                onOpenSignaturePad = {
+                                    onToggleSheetPreview(false)
+                                    showSignatureDialog = true
+                                },
+                                onStampSavedSignature = {
+                                    onToggleSheetPreview(false)
+                                    onStampSavedSignature()
+                                },
+                                onOpenTextStamp = {
+                                    onToggleSheetPreview(false)
+                                    showTextStampDialog = true
+                                },
+                                onToggleRedact = {
+                                    onToggleSheetPreview(false)
+                                    isRedactingMode = !isRedactingMode
+                                },
+                                onNudgeAnnotation = onMoveAnnotation,
+                                onDeleteAnnotation = onDeleteAnnotation
+                            )
                         }
                     }
                 }
             }
 
-            // Tool Tabs
-            ScrollableTabRow(
-                selectedTabIndex = EditorTab.entries.indexOf(activeTab),
-                edgePadding = 0.dp,
-                containerColor = MaterialTheme.colorScheme.background
-            ) {
-                EditorTab.entries.forEach { tab ->
-                    Tab(
-                        selected = activeTab == tab,
-                        onClick = { activeTab = tab },
-                        text = { Text(tab.label, maxLines = 1) }
-                    )
-                }
-            }
-
-            // Tab Controls Panel
-            Card(
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    when (activeTab) {
-                        EditorTab.PAGES -> PagesTabContent(
-                            pageIndex = selectedIdx,
-                            pageCount = pages.size,
-                            onMoveLeft = { onMovePage(selectedIdx, selectedIdx - 1) },
-                            onMoveRight = { onMovePage(selectedIdx, selectedIdx + 1) },
-                            onRotate = onRotatePage,
-                            onDuplicate = { onDuplicatePage(selectedIdx) },
-                            onDelete = { onDeletePage(selectedIdx) },
-                            onAddFiles = onAddFiles,
-                            onTakePhoto = onTakePhoto
-                        )
-
-                        EditorTab.CROP -> CropTabContent(
-                            isCroppingMode = isCroppingMode,
-                            hasCrop = currentPage?.adjustments?.crop?.isFullPage == false,
-                            onEnterCropMode = {
-                                onToggleSheetPreview(false)
-                                isCroppingMode = true
-                            },
-                            onApplyCrop = {
-                                onUpdateCrop(draftCrop)
-                                isCroppingMode = false
-                            },
-                            onCancelCrop = {
-                                draftCrop = currentPage?.adjustments?.crop ?: CropRect.FULL
-                                isCroppingMode = false
-                            },
-                            onAutoTrim = {
-                                isCroppingMode = false
-                                onAutoTrim()
-                            },
-                            onResetCrop = {
-                                draftCrop = CropRect.FULL
-                                onUpdateCrop(CropRect.FULL)
-                                isCroppingMode = false
-                            }
-                        )
-
-                        EditorTab.CLEANUP -> CleanupTabContent(
-                            adjustments = currentPage?.adjustments ?: PageAdjustments(),
-                            pageCount = pages.size,
-                            onSelectFilter = {
-                                onToggleSheetPreview(false)
-                                onUpdateFilter(it)
-                            },
-                            onApplyFilterAll = onApplyFilterAll,
-                            onToneChange = { b, c ->
-                                onToggleSheetPreview(false)
-                                onUpdateTone(b, c)
-                            },
-                            onReset = onResetPageAdjustments
-                        )
-
-                        EditorTab.LAYOUT -> LayoutTabContent(
-                            layout = state.editorLayout,
-                            pageCount = pages.size,
-                            onUpdateLayout = { transform ->
-                                onUpdateLayout(transform)
-                                onToggleSheetPreview(true)
-                            }
-                        )
-
-                        EditorTab.ANNOTATE -> AnnotateTabContent(
-                            annotations = currentPage?.annotations.orEmpty(),
-                            hasSavedSignature = state.savedSignature.isNotEmpty(),
-                            isRedactingMode = isRedactingMode,
-                            onOpenSignaturePad = {
-                                onToggleSheetPreview(false)
-                                showSignatureDialog = true
-                            },
-                            onStampSavedSignature = {
-                                onToggleSheetPreview(false)
-                                onStampSavedSignature()
-                            },
-                            onOpenTextStamp = {
-                                onToggleSheetPreview(false)
-                                showTextStampDialog = true
-                            },
-                            onToggleRedact = {
-                                onToggleSheetPreview(false)
-                                isRedactingMode = !isRedactingMode
-                            },
-                            onNudgeAnnotation = onMoveAnnotation,
-                            onDeleteAnnotation = onDeleteAnnotation
-                        )
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(24.dp))
         }
     }
 
@@ -547,17 +566,25 @@ private fun EmptyEditorPlaceholder(
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Icon(
-            Icons.Rounded.AutoFixHigh,
-            contentDescription = null,
-            modifier = Modifier.size(56.dp),
-            tint = MaterialTheme.colorScheme.primary
-        )
-        Spacer(Modifier.height(12.dp))
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.tertiaryContainer,
+            modifier = Modifier.size(72.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    AppIcons.AutoFixHigh,
+                    contentDescription = null,
+                    modifier = Modifier.size(34.dp),
+                    tint = MaterialTheme.colorScheme.onTertiaryContainer
+                )
+            }
+        }
+        Spacer(Modifier.height(14.dp))
         Text(
             "Prepare, Clean & Arrange Pages",
             style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold
+            fontWeight = FontWeight.Bold
         )
         Spacer(Modifier.height(6.dp))
         Text(
@@ -565,15 +592,15 @@ private fun EmptyEditorPlaceholder(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        Spacer(Modifier.height(18.dp))
+        Spacer(Modifier.height(20.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Button(onClick = onAddFiles, shape = RoundedCornerShape(12.dp)) {
-                Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+            BouncyPillButton(onClick = onAddFiles) {
+                Icon(AppIcons.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text("Pick Files")
             }
-            OutlinedButton(onClick = onTakePhoto, shape = RoundedCornerShape(12.dp)) {
-                Icon(Icons.Rounded.PhotoCamera, contentDescription = null, modifier = Modifier.size(18.dp))
+            BouncyTonalPillButton(onClick = onTakePhoto) {
+                Icon(AppIcons.PhotoCamera, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text("Take Photo")
             }
@@ -597,45 +624,45 @@ private fun PagesTabContent(
     Text(
         "Page ${pageIndex + 1} of $pageCount",
         style = MaterialTheme.typography.titleSmall,
-        fontWeight = FontWeight.SemiBold
+        fontWeight = FontWeight.Bold
     )
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilledTonalButton(onClick = onMoveLeft, enabled = pageIndex > 0) {
-            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, contentDescription = null, modifier = Modifier.size(18.dp))
+        BouncyTonalPillButton(onClick = onMoveLeft, enabled = pageIndex > 0) {
+            Icon(AppIcons.ChevronLeft, contentDescription = null, modifier = Modifier.size(18.dp))
             Text("Move Left")
         }
-        FilledTonalButton(onClick = onMoveRight, enabled = pageIndex < pageCount - 1) {
+        BouncyTonalPillButton(onClick = onMoveRight, enabled = pageIndex < pageCount - 1) {
             Text("Move Right")
-            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, modifier = Modifier.size(18.dp))
+            Icon(AppIcons.ChevronRight, contentDescription = null, modifier = Modifier.size(18.dp))
         }
-        FilledTonalButton(onClick = onRotate) {
-            Icon(Icons.AutoMirrored.Rounded.RotateRight, contentDescription = null, modifier = Modifier.size(18.dp))
+        BouncyTonalPillButton(onClick = onRotate) {
+            Icon(AppIcons.RotateRight, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(4.dp))
             Text("Rotate 90°")
         }
-        FilledTonalButton(onClick = onDuplicate) {
-            Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+        BouncyTonalPillButton(onClick = onDuplicate) {
+            Icon(AppIcons.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(4.dp))
             Text("Duplicate")
         }
-        OutlinedButton(
+        BouncyOutlinedPillButton(
             onClick = onDelete,
-            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
+            contentColor = MaterialTheme.colorScheme.error
         ) {
-            Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+            Icon(AppIcons.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(4.dp))
             Text("Delete")
         }
     }
     HorizontalDivider()
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedButton(onClick = onAddFiles, modifier = Modifier.weight(1f)) {
-            Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(18.dp))
+        BouncyOutlinedPillButton(onClick = onAddFiles, modifier = Modifier.weight(1f)) {
+            Icon(AppIcons.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(6.dp))
-            Text("Merge PDF/Images")
+            Text("Merge Files")
         }
-        OutlinedButton(onClick = onTakePhoto, modifier = Modifier.weight(1f)) {
-            Icon(Icons.Rounded.PhotoCamera, contentDescription = null, modifier = Modifier.size(18.dp))
+        BouncyOutlinedPillButton(onClick = onTakePhoto, modifier = Modifier.weight(1f)) {
+            Icon(AppIcons.PhotoCamera, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(6.dp))
             Text("Add Photo")
         }
@@ -654,29 +681,29 @@ private fun CropTabContent(
 ) {
     if (isCroppingMode) {
         Text(
-            "Drag the blue corners on the image above to crop.",
+            "Drag the blue handles on the page corners above to crop.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = onApplyCrop, modifier = Modifier.weight(1f)) {
-                Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+            BouncyPillButton(onClick = onApplyCrop, modifier = Modifier.weight(1f)) {
+                Icon(AppIcons.Check, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text("Apply Crop")
             }
-            OutlinedButton(onClick = onCancelCrop, modifier = Modifier.weight(1f)) {
+            BouncyOutlinedPillButton(onClick = onCancelCrop, modifier = Modifier.weight(1f)) {
                 Text("Cancel")
             }
         }
     } else {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = onEnterCropMode, modifier = Modifier.weight(1f)) {
-                Icon(Icons.Rounded.Crop, contentDescription = null, modifier = Modifier.size(18.dp))
+            BouncyPillButton(onClick = onEnterCropMode, modifier = Modifier.weight(1f)) {
+                Icon(AppIcons.Crop, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text("Manual Crop")
             }
-            FilledTonalButton(onClick = onAutoTrim, modifier = Modifier.weight(1f)) {
-                Icon(Icons.Rounded.AutoFixHigh, contentDescription = null, modifier = Modifier.size(18.dp))
+            BouncyTonalPillButton(onClick = onAutoTrim, modifier = Modifier.weight(1f)) {
+                Icon(AppIcons.AutoFixHigh, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text("Auto-Trim")
             }
@@ -704,7 +731,7 @@ private fun CleanupTabContent(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text("Scan & Doc Cleanup", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+        Text("Scan & Doc Cleanup", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
         if (!adjustments.isDefault) {
             TextButton(onClick = onReset) { Text("Reset") }
         }
@@ -715,16 +742,16 @@ private fun CleanupTabContent(
             FilterChip(
                 selected = adjustments.filter == filter,
                 onClick = { onSelectFilter(filter) },
+                shape = CircleShape,
                 label = { Text(filter.displayName) }
             )
         }
     }
 
     if (pageCount > 1) {
-        OutlinedButton(
+        BouncyOutlinedPillButton(
             onClick = { onApplyFilterAll(adjustments.filter) },
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(10.dp)
+            modifier = Modifier.fillMaxWidth()
         ) {
             Text("Apply \"${adjustments.filter.displayName}\" to All $pageCount Pages")
         }
@@ -760,12 +787,13 @@ private fun LayoutTabContent(
     pageCount: Int,
     onUpdateLayout: ((LayoutSettings) -> LayoutSettings) -> Unit
 ) {
-    Text("Print Sheet Layout", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+    Text("Print Sheet Layout", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         LayoutPreset.entries.forEach { preset ->
             FilterChip(
                 selected = layout.preset == preset,
                 onClick = { onUpdateLayout { it.copy(preset = preset) } },
+                shape = CircleShape,
                 label = { Text(preset.shortLabel) }
             )
         }
@@ -791,6 +819,7 @@ private fun LayoutTabContent(
             FilterChip(
                 selected = layout.scaleMode == mode,
                 onClick = { onUpdateLayout { it.copy(scaleMode = mode) } },
+                shape = CircleShape,
                 label = { Text(mode.displayName) }
             )
         }
@@ -811,28 +840,29 @@ private fun AnnotateTabContent(
     onDeleteAnnotation: (String) -> Unit
 ) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(onClick = onOpenSignaturePad) {
-            Icon(Icons.Rounded.Draw, contentDescription = null, modifier = Modifier.size(18.dp))
+        BouncyPillButton(onClick = onOpenSignaturePad) {
+            Icon(AppIcons.Draw, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(6.dp))
             Text("Draw Signature")
         }
         if (hasSavedSignature) {
-            FilledTonalButton(onClick = onStampSavedSignature) {
-                Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+            BouncyTonalPillButton(onClick = onStampSavedSignature) {
+                Icon(AppIcons.Check, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))
                 Text("Saved Sig")
             }
         }
-        FilledTonalButton(onClick = onOpenTextStamp) {
-            Icon(Icons.Rounded.TextFields, contentDescription = null, modifier = Modifier.size(18.dp))
+        BouncyTonalPillButton(onClick = onOpenTextStamp) {
+            Icon(AppIcons.TextFields, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(6.dp))
             Text("Text / Date")
         }
         FilterChip(
             selected = isRedactingMode,
             onClick = onToggleRedact,
+            shape = CircleShape,
             label = { Text(if (isRedactingMode) "Drag on Page…" else "Redact Box") },
-            leadingIcon = { Icon(Icons.Rounded.Rectangle, contentDescription = null, modifier = Modifier.size(16.dp)) }
+            leadingIcon = { Icon(AppIcons.Rectangle, contentDescription = null, modifier = Modifier.size(16.dp)) }
         )
     }
 
@@ -865,20 +895,20 @@ private fun AnnotateTabContent(
                     overflow = TextOverflow.Ellipsis
                 )
                 IconButton(onClick = { onNudgeAnnotation(ann.id, -0.05f, 0f) }, modifier = Modifier.size(32.dp)) {
-                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, contentDescription = "Move left", modifier = Modifier.size(18.dp))
+                    Icon(AppIcons.ChevronLeft, contentDescription = "Move left", modifier = Modifier.size(18.dp))
                 }
                 IconButton(onClick = { onNudgeAnnotation(ann.id, 0f, -0.05f) }, modifier = Modifier.size(32.dp)) {
-                    Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = "Move up", modifier = Modifier.size(18.dp))
+                    Icon(AppIcons.ArrowUp, contentDescription = "Move up", modifier = Modifier.size(18.dp))
                 }
                 IconButton(onClick = { onNudgeAnnotation(ann.id, 0f, 0.05f) }, modifier = Modifier.size(32.dp)) {
-                    Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Move down", modifier = Modifier.size(18.dp))
+                    Icon(AppIcons.ArrowDown, contentDescription = "Move down", modifier = Modifier.size(18.dp))
                 }
                 IconButton(onClick = { onNudgeAnnotation(ann.id, 0.05f, 0f) }, modifier = Modifier.size(32.dp)) {
-                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = "Move right", modifier = Modifier.size(18.dp))
+                    Icon(AppIcons.ChevronRight, contentDescription = "Move right", modifier = Modifier.size(18.dp))
                 }
                 IconButton(onClick = { onDeleteAnnotation(ann.id) }, modifier = Modifier.size(32.dp)) {
                     Icon(
-                        Icons.Rounded.Close,
+                        AppIcons.Close,
                         contentDescription = "Delete annotation",
                         tint = MaterialTheme.colorScheme.error,
                         modifier = Modifier.size(18.dp)
@@ -889,184 +919,146 @@ private fun AnnotateTabContent(
     }
 }
 
+/**
+ * Rendered directly inside DocumentPaperFrame's overlayContent so 0..1 matches exact paper bounds.
+ */
 @Composable
-private fun CropOverlayCanvas(
-    bitmap: Bitmap,
+private fun CropOverlay(
     crop: CropRect,
     onCropChange: (CropRect) -> Unit
 ) {
-    var boxSize by remember { mutableStateOf(IntSize.Zero) }
-    var activeHandle by remember { mutableStateOf(0) } // 1=TL, 2=TR, 3=BL, 4=BR, 5=MOVE
+    var canvasSize by remember { mutableStateOf(IntSize.Zero) }
+    var activeHandle by remember { mutableIntStateOf(0) } // 1=TL, 2=TR, 3=BL, 4=BR, 5=MOVE
     var currentCrop by remember(crop) { mutableStateOf(crop.normalized()) }
 
-    Box(
+    Canvas(
         modifier = Modifier
             .fillMaxSize()
-            .onSizeChanged { boxSize = it },
-        contentAlignment = Alignment.Center
-    ) {
-        // Compute fitted image rectangle inside container
-        val cw = boxSize.width.toFloat().coerceAtLeast(1f)
-        val ch = boxSize.height.toFloat().coerceAtLeast(1f)
-        val scale = minOf(cw / bitmap.width, ch / bitmap.height)
-        val imgW = bitmap.width * scale
-        val imgH = bitmap.height * scale
-        val offX = (cw - imgW) / 2f
-        val offY = (ch - imgH) / 2f
-
-        Image(
-            bitmap = bitmap.asImageBitmap(),
-            contentDescription = "Crop preview",
-            contentScale = ContentScale.Fit,
-            modifier = Modifier.fillMaxSize()
-        )
-
-        Canvas(
-            modifier = Modifier
-                .fillMaxSize()
-                .pointerInput(imgW, imgH, offX, offY) {
-                    detectDragGestures(
-                        onDragStart = { pos ->
-                            val lx = offX + currentCrop.left * imgW
-                            val rx = offX + currentCrop.right * imgW
-                            val ty = offY + currentCrop.top * imgH
-                            val by = offY + currentCrop.bottom * imgH
-                            val tol = 56f
-                            activeHandle = when {
-                                abs(pos.x - lx) < tol && abs(pos.y - ty) < tol -> 1
-                                abs(pos.x - rx) < tol && abs(pos.y - ty) < tol -> 2
-                                abs(pos.x - lx) < tol && abs(pos.y - by) < tol -> 3
-                                abs(pos.x - rx) < tol && abs(pos.y - by) < tol -> 4
-                                pos.x in lx..rx && pos.y in ty..by -> 5
-                                else -> 0
-                            }
-                        },
-                        onDrag = { change, drag ->
-                            change.consume()
-                            val dx = drag.x / imgW.coerceAtLeast(1f)
-                            val dy = drag.y / imgH.coerceAtLeast(1f)
-                            val updated = when (activeHandle) {
-                                1 -> currentCrop.copy(left = currentCrop.left + dx, top = currentCrop.top + dy).normalized()
-                                2 -> currentCrop.copy(right = currentCrop.right + dx, top = currentCrop.top + dy).normalized()
-                                3 -> currentCrop.copy(left = currentCrop.left + dx, bottom = currentCrop.bottom + dy).normalized()
-                                4 -> currentCrop.copy(right = currentCrop.right + dx, bottom = currentCrop.bottom + dy).normalized()
-                                5 -> {
-                                    val w = currentCrop.width
-                                    val h = currentCrop.height
-                                    val nl = (currentCrop.left + dx).coerceIn(0f, 1f - w)
-                                    val nt = (currentCrop.top + dy).coerceIn(0f, 1f - h)
-                                    CropRect(nl, nt, nl + w, nt + h)
-                                }
-                                else -> currentCrop
-                            }
-                            currentCrop = updated
-                            onCropChange(updated)
+            .onSizeChanged { canvasSize = it }
+            .pointerInput(canvasSize) {
+                val w = canvasSize.width.toFloat().coerceAtLeast(1f)
+                val h = canvasSize.height.toFloat().coerceAtLeast(1f)
+                detectDragGestures(
+                    onDragStart = { pos ->
+                        val lx = currentCrop.left * w
+                        val rx = currentCrop.right * w
+                        val ty = currentCrop.top * h
+                        val by = currentCrop.bottom * h
+                        val tol = 56f
+                        activeHandle = when {
+                            abs(pos.x - lx) < tol && abs(pos.y - ty) < tol -> 1
+                            abs(pos.x - rx) < tol && abs(pos.y - ty) < tol -> 2
+                            abs(pos.x - lx) < tol && abs(pos.y - by) < tol -> 3
+                            abs(pos.x - rx) < tol && abs(pos.y - by) < tol -> 4
+                            pos.x in lx..rx && pos.y in ty..by -> 5
+                            else -> 0
                         }
-                    )
-                }
-        ) {
-            if (imgW <= 1f || imgH <= 1f) return@Canvas
-            val lx = offX + currentCrop.left * imgW
-            val ty = offY + currentCrop.top * imgH
-            val rx = offX + currentCrop.right * imgW
-            val by = offY + currentCrop.bottom * imgH
-
-            // Dim outside crop area
-            val dim = Color(0x88000000)
-            drawRect(dim, Offset(offX, offY), Size(imgW, (ty - offY).coerceAtLeast(0f)))
-            drawRect(dim, Offset(offX, by), Size(imgW, (offY + imgH - by).coerceAtLeast(0f)))
-            drawRect(dim, Offset(offX, ty), Size((lx - offX).coerceAtLeast(0f), (by - ty).coerceAtLeast(0f)))
-            drawRect(dim, Offset(rx, ty), Size((offX + imgW - rx).coerceAtLeast(0f), (by - ty).coerceAtLeast(0f)))
-
-            val accent = Color(0xFF0284C7)
-            drawRect(
-                color = accent,
-                topLeft = Offset(lx, ty),
-                size = Size(rx - lx, by - ty),
-                style = Stroke(width = 3f)
-            )
-            val handleRadius = 11f
-            listOf(
-                Offset(lx, ty),
-                Offset(rx, ty),
-                Offset(lx, by),
-                Offset(rx, by)
-            ).forEach { corner ->
-                drawCircle(Color.White, radius = handleRadius, center = corner)
-                drawCircle(accent, radius = handleRadius, center = corner, style = Stroke(width = 4f))
+                    },
+                    onDrag = { change, drag ->
+                        change.consume()
+                        val dx = drag.x / w
+                        val dy = drag.y / h
+                        val updated = when (activeHandle) {
+                            1 -> currentCrop.copy(left = currentCrop.left + dx, top = currentCrop.top + dy).normalized()
+                            2 -> currentCrop.copy(right = currentCrop.right + dx, top = currentCrop.top + dy).normalized()
+                            3 -> currentCrop.copy(left = currentCrop.left + dx, bottom = currentCrop.bottom + dy).normalized()
+                            4 -> currentCrop.copy(right = currentCrop.right + dx, bottom = currentCrop.bottom + dy).normalized()
+                            5 -> {
+                                val cw = currentCrop.width
+                                val ch = currentCrop.height
+                                val nl = (currentCrop.left + dx).coerceIn(0f, 1f - cw)
+                                val nt = (currentCrop.top + dy).coerceIn(0f, 1f - ch)
+                                CropRect(nl, nt, nl + cw, nt + ch)
+                            }
+                            else -> currentCrop
+                        }
+                        currentCrop = updated
+                        onCropChange(updated)
+                    }
+                )
             }
+    ) {
+        val w = size.width
+        val h = size.height
+        val lx = currentCrop.left * w
+        val ty = currentCrop.top * h
+        val rx = currentCrop.right * w
+        val by = currentCrop.bottom * h
+
+        val dim = Color(0x88000000)
+        drawRect(dim, Offset(0f, 0f), Size(w, ty))
+        drawRect(dim, Offset(0f, by), Size(w, (h - by).coerceAtLeast(0f)))
+        drawRect(dim, Offset(0f, ty), Size(lx, (by - ty).coerceAtLeast(0f)))
+        drawRect(dim, Offset(rx, ty), Size((w - rx).coerceAtLeast(0f), (by - ty).coerceAtLeast(0f)))
+
+        val accent = Color(0xFF0B57D0)
+        drawRect(
+            color = accent,
+            topLeft = Offset(lx, ty),
+            size = Size(rx - lx, by - ty),
+            style = Stroke(width = 3.5f)
+        )
+        val r = 12f
+        listOf(
+            Offset(lx, ty),
+            Offset(rx, ty),
+            Offset(lx, by),
+            Offset(rx, by)
+        ).forEach { corner ->
+            drawCircle(Color.White, radius = r, center = corner)
+            drawCircle(accent, radius = r, center = corner, style = Stroke(width = 4f))
         }
     }
 }
 
 @Composable
-private fun RedactDrawCanvas(
-    bitmap: Bitmap,
+private fun RedactOverlay(
     onBoxDrawn: (CropRect) -> Unit
 ) {
-    var boxSize by remember { mutableStateOf(IntSize.Zero) }
+    var canvasSize by remember { mutableStateOf(IntSize.Zero) }
     var dragStart by remember { mutableStateOf<Offset?>(null) }
     var dragEnd by remember { mutableStateOf<Offset?>(null) }
 
-    Box(
+    Canvas(
         modifier = Modifier
             .fillMaxSize()
-            .onSizeChanged { boxSize = it },
-        contentAlignment = Alignment.Center
-    ) {
-        val cw = boxSize.width.toFloat().coerceAtLeast(1f)
-        val ch = boxSize.height.toFloat().coerceAtLeast(1f)
-        val scale = minOf(cw / bitmap.width, ch / bitmap.height)
-        val imgW = bitmap.width * scale
-        val imgH = bitmap.height * scale
-        val offX = (cw - imgW) / 2f
-        val offY = (ch - imgH) / 2f
-
-        Image(
-            bitmap = bitmap.asImageBitmap(),
-            contentDescription = "Redact canvas",
-            contentScale = ContentScale.Fit,
-            modifier = Modifier.fillMaxSize()
-        )
-
-        Canvas(
-            modifier = Modifier
-                .fillMaxSize()
-                .pointerInput(imgW, imgH, offX, offY) {
-                    detectDragGestures(
-                        onDragStart = { pos ->
-                            dragStart = pos
-                            dragEnd = pos
-                        },
-                        onDrag = { change, _ ->
-                            change.consume()
-                            dragEnd = change.position
-                        },
-                        onDragEnd = {
-                            val s = dragStart
-                            val e = dragEnd
-                            dragStart = null
-                            dragEnd = null
-                            if (s != null && e != null && imgW > 1f && imgH > 1f) {
-                                val l = ((minOf(s.x, e.x) - offX) / imgW).coerceIn(0f, 0.98f)
-                                val t = ((minOf(s.y, e.y) - offY) / imgH).coerceIn(0f, 0.98f)
-                                val r = ((maxOf(s.x, e.x) - offX) / imgW).coerceIn(l + 0.02f, 1f)
-                                val b = ((maxOf(s.y, e.y) - offY) / imgH).coerceIn(t + 0.02f, 1f)
-                                onBoxDrawn(CropRect(l, t, r, b))
-                            }
+            .onSizeChanged { canvasSize = it }
+            .pointerInput(canvasSize) {
+                val w = canvasSize.width.toFloat().coerceAtLeast(1f)
+                val h = canvasSize.height.toFloat().coerceAtLeast(1f)
+                detectDragGestures(
+                    onDragStart = { pos ->
+                        dragStart = pos
+                        dragEnd = pos
+                    },
+                    onDrag = { change, _ ->
+                        change.consume()
+                        dragEnd = change.position
+                    },
+                    onDragEnd = {
+                        val s = dragStart
+                        val e = dragEnd
+                        dragStart = null
+                        dragEnd = null
+                        if (s != null && e != null) {
+                            val l = (minOf(s.x, e.x) / w).coerceIn(0f, 0.98f)
+                            val t = (minOf(s.y, e.y) / h).coerceIn(0f, 0.98f)
+                            val r = (maxOf(s.x, e.x) / w).coerceIn(l + 0.02f, 1f)
+                            val b = (maxOf(s.y, e.y) / h).coerceIn(t + 0.02f, 1f)
+                            onBoxDrawn(CropRect(l, t, r, b))
                         }
-                    )
-                }
-        ) {
-            val s = dragStart
-            val e = dragEnd
-            if (s != null && e != null) {
-                drawRect(
-                    color = Color(0xBB000000),
-                    topLeft = Offset(minOf(s.x, e.x), minOf(s.y, e.y)),
-                    size = Size(abs(e.x - s.x), abs(e.y - s.y))
+                    }
                 )
             }
+    ) {
+        val s = dragStart
+        val e = dragEnd
+        if (s != null && e != null) {
+            drawRect(
+                color = Color(0xBB000000),
+                topLeft = Offset(minOf(s.x, e.x), minOf(s.y, e.y)),
+                size = Size(abs(e.x - s.x), abs(e.y - s.y))
+            )
         }
     }
 }
@@ -1091,12 +1083,14 @@ private fun TextStampDialog(
                     onValueChange = { text = it },
                     label = { Text("Stamp text") },
                     singleLine = true,
+                    shape = CircleShape,
                     modifier = Modifier.fillMaxWidth()
                 )
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     presets.forEach { preset ->
                         SuggestionChip(
                             onClick = { text = preset },
+                            shape = CircleShape,
                             label = { Text(preset) }
                         )
                     }
@@ -1104,7 +1098,7 @@ private fun TextStampDialog(
             }
         },
         confirmButton = {
-            Button(onClick = { onAddStamp(text) }, enabled = text.isNotBlank()) {
+            BouncyPillButton(onClick = { onAddStamp(text) }, enabled = text.isNotBlank()) {
                 Text("Add")
             }
         },
@@ -1133,9 +1127,9 @@ private fun SignaturePadDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(190.dp)
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(18.dp))
                         .background(Color.White)
-                        .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(12.dp))
+                        .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
                         .onSizeChanged { padSize = it }
                 ) {
                     Canvas(
@@ -1201,7 +1195,7 @@ private fun SignaturePadDialog(
             }
         },
         confirmButton = {
-            Button(
+            BouncyPillButton(
                 onClick = {
                     val w = padSize.width.toFloat().coerceAtLeast(1f)
                     val h = padSize.height.toFloat().coerceAtLeast(1f)

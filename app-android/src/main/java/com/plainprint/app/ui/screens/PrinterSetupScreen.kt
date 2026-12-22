@@ -1,22 +1,27 @@
 package com.plainprint.app.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.plainprint.app.MainUiState
+import com.plainprint.app.ui.components.BouncyPillButton
+import com.plainprint.app.ui.components.rememberPressScale
+import com.plainprint.app.ui.icons.AppIcons
 import com.plainprint.core.model.DiscoveredPrinter
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -40,15 +45,21 @@ fun PrinterSetupScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Printers", fontWeight = FontWeight.SemiBold) },
+                title = { Text("Printers", fontWeight = FontWeight.Bold) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                        Icon(AppIcons.ArrowBack, contentDescription = "Back")
                     }
                 },
                 actions = {
-                    IconButton(onClick = onStartDiscovery) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = "Rescan Wi-Fi")
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.padding(end = 8.dp)
+                    ) {
+                        IconButton(onClick = onStartDiscovery) {
+                            Icon(AppIcons.Refresh, contentDescription = "Rescan Wi-Fi")
+                        }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background)
@@ -62,22 +73,22 @@ fun PrinterSetupScreen(
                 .padding(padding)
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
-            contentPadding = PaddingValues(top = 8.dp, bottom = 28.dp)
+            contentPadding = PaddingValues(top = 8.dp, bottom = 32.dp)
         ) {
-            // Manual IP entry card
             item {
-                Card(
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                Surface(
+                    shape = RoundedCornerShape(26.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
                 ) {
                     Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text(
                             "Add by IP Address",
                             style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.Bold
                         )
                         Text(
                             "Best if Wi-Fi discovery is flaky. We auto-detect IPP print & eSCL scan ports.",
@@ -91,7 +102,7 @@ fun PrinterSetupScreen(
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                             modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp)
+                            shape = CircleShape
                         )
                         state.manualProbeError?.let { err ->
                             Text(
@@ -100,11 +111,10 @@ fun PrinterSetupScreen(
                                 color = MaterialTheme.colorScheme.error
                             )
                         }
-                        Button(
+                        BouncyPillButton(
                             onClick = { onProbeManualIp(manualIp, onBack) },
                             enabled = manualIp.isNotBlank() && !state.isProbingManualIp,
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp)
+                            modifier = Modifier.fillMaxWidth()
                         ) {
                             if (state.isProbingManualIp) {
                                 CircularProgressIndicator(
@@ -122,29 +132,36 @@ fun PrinterSetupScreen(
                 }
             }
 
-            // Discovered printers via mDNS
             item {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
                         "Found on Wi-Fi",
                         style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold
+                        fontWeight = FontWeight.Bold
                     )
                     if (state.isDiscovering) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primaryContainer
                         ) {
-                            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
-                            Text(
-                                "Scanning…",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                CircularProgressIndicator(modifier = Modifier.size(12.dp), strokeWidth = 2.dp)
+                                Text(
+                                    "Scanning…",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
                         }
                     }
                 }
@@ -152,9 +169,9 @@ fun PrinterSetupScreen(
 
             if (state.discoveredPrinters.isEmpty()) {
                 item {
-                    Card(
-                        shape = RoundedCornerShape(14.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                    Surface(
+                        shape = RoundedCornerShape(22.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow
                     ) {
                         Text(
                             "Make sure your phone and printer are on the same Wi-Fi network. Tip: print a Network Info page from your HP Smart Tank 750's (i) button to get its IP.",
@@ -178,14 +195,13 @@ fun PrinterSetupScreen(
                 }
             }
 
-            // Saved printers
             if (state.savedPrinters.isNotEmpty()) {
                 item {
                     Spacer(Modifier.height(4.dp))
                     Text(
                         "Saved Printers",
                         style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold
+                        fontWeight = FontWeight.Bold
                     )
                 }
                 items(state.savedPrinters, key = { "saved-${it.id}" }) { printer ->
@@ -201,19 +217,19 @@ fun PrinterSetupScreen(
                 }
             }
 
-            // Wi-Fi Direct help note
             item {
-                Card(
-                    shape = RoundedCornerShape(14.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow
                 ) {
                     Row(
-                        modifier = Modifier.padding(14.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        modifier = Modifier.padding(16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Rounded.Info, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(AppIcons.Info, contentDescription = null, modifier = Modifier.size(18.dp))
                         Text(
-                            "No router nearby? Connect your phone to the printer's Wi-Fi Direct network (e.g. DIRECT-xx-HP Smart Tank 750) and enter 192.168.223.1 above.",
+                            "No router nearby? Connect your phone to the printer's Wi-Fi Direct network (DIRECT-xx-HP Smart Tank 750) and enter 192.168.223.1 above.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -231,25 +247,35 @@ private fun PrinterRowCard(
     onClick: () -> Unit,
     onRemove: (() -> Unit)?
 ) {
-    Card(
+    val interaction = remember { MutableInteractionSource() }
+    val scale = rememberPressScale(interaction, pressedScale = 0.97f)
+
+    Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick),
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = if (isActive) MaterialTheme.colorScheme.primaryContainer
-            else MaterialTheme.colorScheme.surface
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(RoundedCornerShape(22.dp))
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick),
+        shape = RoundedCornerShape(22.dp),
+        color = if (isActive) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+        border = BorderStroke(
+            1.dp,
+            if (isActive) MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
         )
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
+                .padding(16.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Icon(
-                if (isActive) Icons.Rounded.CheckCircle else Icons.Rounded.Print,
+                if (isActive) AppIcons.CheckCircle else AppIcons.Print,
                 contentDescription = null,
                 tint = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -257,7 +283,7 @@ private fun PrinterRowCard(
                 Text(
                     printer.name,
                     style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.Medium
+                    fontWeight = FontWeight.SemiBold
                 )
                 val caps = buildList {
                     if (printer.supportsPrint) add("Print")
@@ -272,7 +298,7 @@ private fun PrinterRowCard(
             if (onRemove != null) {
                 IconButton(onClick = onRemove) {
                     Icon(
-                        Icons.Rounded.DeleteOutline,
+                        AppIcons.DeleteOutline,
                         contentDescription = "Remove printer",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )

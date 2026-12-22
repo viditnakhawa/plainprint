@@ -1,28 +1,31 @@
 package com.plainprint.app.ui.screens
 
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.plainprint.app.MainUiState
+import com.plainprint.app.ui.components.*
+import com.plainprint.app.ui.icons.AppIcons
 import com.plainprint.core.model.*
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -46,16 +49,22 @@ fun PrintScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Print", fontWeight = FontWeight.SemiBold) },
+                title = { Text("Print", fontWeight = FontWeight.Bold) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                        Icon(AppIcons.ArrowBack, contentDescription = "Back")
                     }
                 },
                 actions = {
                     if (doc != null) {
-                        IconButton(onClick = onClearDocument) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Clear file")
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            modifier = Modifier.padding(end = 8.dp)
+                        ) {
+                            IconButton(onClick = onClearDocument) {
+                                Icon(AppIcons.Close, contentDescription = "Clear file")
+                            }
                         }
                     }
                 },
@@ -64,40 +73,36 @@ fun PrintScreen(
         },
         bottomBar = {
             if (doc != null) {
-                Surface(
-                    shadowElevation = 8.dp,
-                    color = MaterialTheme.colorScheme.surface
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .navigationBarsPadding()
-                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                FloatingPillDock {
+                    BouncyTonalPillButton(
+                        onClick = onEditDocument,
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
                     ) {
-                        Button(
-                            onClick = onPrint,
-                            enabled = !state.isPrinting && state.pageRangeError == null && state.activePrinter != null,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(52.dp),
-                            shape = RoundedCornerShape(14.dp)
-                        ) {
-                            if (state.isPrinting) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(20.dp),
-                                    strokeWidth = 2.dp,
-                                    color = MaterialTheme.colorScheme.onPrimary
-                                )
-                                Spacer(Modifier.width(10.dp))
-                                Text("Sending to printer…")
-                            } else {
-                                Icon(Icons.Rounded.Print, contentDescription = null)
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    "Print ${if (options.copies > 1) "${options.copies} copies" else "Now"}",
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
+                        Icon(AppIcons.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Edit")
+                    }
+                    BouncyPillButton(
+                        onClick = onPrint,
+                        enabled = !state.isPrinting && state.pageRangeError == null && state.activePrinter != null,
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp)
+                    ) {
+                        if (state.isPrinting) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Text("Sending…")
+                        } else {
+                            Icon(AppIcons.Print, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                "Print ${if (options.copies > 1) "${options.copies} copies" else "Now"}",
+                                fontWeight = FontWeight.Bold
+                            )
                         }
                     }
                 }
@@ -113,54 +118,60 @@ fun PrintScreen(
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Active print job progress card
-            state.activePrintJob?.let { job ->
-                val isDone = job.state == JobState.COMPLETED
-                val isErr = job.state == JobState.ABORTED || job.state == JobState.CANCELED
-                Card(
-                    shape = RoundedCornerShape(14.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = when {
+            AnimatedVisibility(
+                visible = state.activePrintJob != null,
+                enter = fadeIn() + scaleIn(initialScale = 0.94f, animationSpec = ExpressiveMotion.bouncySpring()),
+                exit = fadeOut() + scaleOut(targetScale = 0.94f)
+            ) {
+                state.activePrintJob?.let { job ->
+                    val isDone = job.state == JobState.COMPLETED
+                    val isErr = job.state == JobState.ABORTED || job.state == JobState.CANCELED
+                    Surface(
+                        shape = RoundedCornerShape(22.dp),
+                        color = when {
                             isDone -> Color(0xFFDCFCE7)
                             isErr -> MaterialTheme.colorScheme.errorContainer
                             else -> MaterialTheme.colorScheme.primaryContainer
                         }
-                    )
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        if (!job.isTerminal) {
-                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                        } else {
-                            Icon(
-                                if (isDone) Icons.Rounded.CheckCircle else Icons.Rounded.ErrorOutline,
-                                contentDescription = null,
-                                tint = if (isDone) Color(0xFF15803D) else MaterialTheme.colorScheme.error
-                            )
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                job.stateMessage,
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Medium,
-                                color = Color(0xFF0F172A)
-                            )
-                            if (job.jobId > 0) {
-                                Text(
-                                    "Job #${job.jobId}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Color(0xFF334155)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            if (!job.isTerminal) {
+                                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                            } else {
+                                Icon(
+                                    if (isDone) AppIcons.CheckCircle else AppIcons.ErrorOutline,
+                                    contentDescription = null,
+                                    tint = if (isDone) Color(0xFF15803D) else MaterialTheme.colorScheme.error
                                 )
                             }
-                        }
-                        if (!job.isTerminal) {
-                            TextButton(onClick = onCancelJob) {
-                                Text("Cancel")
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    job.stateMessage,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color(0xFF0F172A)
+                                )
+                                if (job.jobId > 0) {
+                                    Text(
+                                        "Job #${job.jobId}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color(0xFF334155)
+                                    )
+                                }
+                            }
+                            if (!job.isTerminal) {
+                                BouncyTonalPillButton(
+                                    onClick = onCancelJob,
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                ) {
+                                    Text("Cancel")
+                                }
                             }
                         }
                     }
@@ -168,9 +179,9 @@ fun PrintScreen(
             }
 
             state.printError?.let { err ->
-                Card(
-                    shape = RoundedCornerShape(14.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.errorContainer
                 ) {
                     Text(
                         err,
@@ -181,16 +192,16 @@ fun PrintScreen(
                 }
             }
 
-            // Document picker or preview card
             if (doc == null) {
-                Card(
-                    shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                Surface(
+                    shape = RoundedCornerShape(28.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(24.dp),
+                            .padding(26.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
@@ -198,19 +209,27 @@ fun PrintScreen(
                             CircularProgressIndicator()
                             Text("Opening file…", style = MaterialTheme.typography.bodyMedium)
                         } else {
-                            Icon(
-                                Icons.Rounded.Description,
-                                contentDescription = null,
-                                modifier = Modifier.size(48.dp),
-                                tint = MaterialTheme.colorScheme.primary
-                            )
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                modifier = Modifier.size(64.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        AppIcons.Description,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(30.dp),
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                }
+                            }
                             Text(
                                 "Choose something to print",
                                 style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold
+                                fontWeight = FontWeight.Bold
                             )
                             Text(
-                                "Pick a PDF or images, take a quick photo, or use Android's Share button from any app.",
+                                "Pick a PDF or photos, snap a quick camera pic, or use Android's Share button from any app.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -219,21 +238,19 @@ fun PrintScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Button(
+                                BouncyPillButton(
                                     onClick = onPickFiles,
-                                    modifier = Modifier.weight(1f),
-                                    shape = RoundedCornerShape(12.dp)
+                                    modifier = Modifier.weight(1f)
                                 ) {
-                                    Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Icon(AppIcons.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(6.dp))
                                     Text("Pick File")
                                 }
-                                OutlinedButton(
+                                BouncyTonalPillButton(
                                     onClick = onTakePhoto,
-                                    modifier = Modifier.weight(1f),
-                                    shape = RoundedCornerShape(12.dp)
+                                    modifier = Modifier.weight(1f)
                                 ) {
-                                    Icon(Icons.Rounded.PhotoCamera, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Icon(AppIcons.PhotoCamera, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(6.dp))
                                     Text("Photo")
                                 }
@@ -242,33 +259,36 @@ fun PrintScreen(
                     }
                 }
             } else {
-                Card(
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                Surface(
+                    shape = RoundedCornerShape(26.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
                 ) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
                         doc.previewBitmap?.let { bmp ->
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(220.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(Color(0xFFE2E8F0)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Image(
-                                    bitmap = bmp.asImageBitmap(),
+                            AnimatedContent(
+                                targetState = doc.id to options.colorMode,
+                                transitionSpec = {
+                                    fadeIn(ExpressiveMotion.snappySpring()) togetherWith
+                                        fadeOut(ExpressiveMotion.snappySpring())
+                                },
+                                label = "printPreview"
+                            ) { (_, colorMode) ->
+                                DocumentPaperFrame(
+                                    bitmap = bmp,
                                     contentDescription = "Print preview",
-                                    contentScale = ContentScale.Fit,
-                                    colorFilter = if (options.colorMode == ColorMode.GRAYSCALE) {
+                                    maxHeight = 250.dp,
+                                    stagePadding = 10.dp,
+                                    colorFilter = if (colorMode == ColorMode.GRAYSCALE) {
                                         ColorFilter.colorMatrix(grayscaleMatrix)
-                                    } else null,
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .padding(8.dp)
+                                    } else null
                                 )
                             }
                         }
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -278,7 +298,7 @@ fun PrintScreen(
                                 Text(
                                     doc.displayName,
                                     style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
+                                    fontWeight = FontWeight.Bold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -288,12 +308,10 @@ fun PrintScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            TextButton(onClick = onEditDocument) {
-                                Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Edit")
-                            }
-                            TextButton(onClick = onPickFiles) {
+                            BouncyTonalPillButton(
+                                onClick = onPickFiles,
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                            ) {
                                 Text("Change")
                             }
                         }
@@ -301,12 +319,13 @@ fun PrintScreen(
                 }
 
                 // Print options card
-                Card(
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                Surface(
+                    shape = RoundedCornerShape(26.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
                 ) {
                     Column(
-                        modifier = Modifier.padding(16.dp),
+                        modifier = Modifier.padding(18.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         // Copies stepper
@@ -315,33 +334,38 @@ fun PrintScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text("Copies", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            Text("Copies", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceContainerLow
                             ) {
-                                FilledTonalIconButton(
-                                    onClick = { onUpdateOptions { it.copy(copies = (it.copies - 1).coerceAtLeast(1)) } },
-                                    enabled = options.copies > 1,
-                                    modifier = Modifier.size(36.dp)
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 3.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    Icon(Icons.Rounded.Remove, contentDescription = "Decrease copies")
-                                }
-                                Text(
-                                    "${options.copies}",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                FilledTonalIconButton(
-                                    onClick = { onUpdateOptions { it.copy(copies = (it.copies + 1).coerceAtMost(99)) } },
-                                    modifier = Modifier.size(36.dp)
-                                ) {
-                                    Icon(Icons.Rounded.Add, contentDescription = "Increase copies")
+                                    FilledTonalIconButton(
+                                        onClick = { onUpdateOptions { it.copy(copies = (it.copies - 1).coerceAtLeast(1)) } },
+                                        enabled = options.copies > 1,
+                                        modifier = Modifier.size(34.dp)
+                                    ) {
+                                        Icon(AppIcons.Remove, contentDescription = "Decrease copies", modifier = Modifier.size(18.dp))
+                                    }
+                                    Text(
+                                        "${options.copies}",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    FilledTonalIconButton(
+                                        onClick = { onUpdateOptions { it.copy(copies = (it.copies + 1).coerceAtMost(99)) } },
+                                        modifier = Modifier.size(34.dp)
+                                    ) {
+                                        Icon(AppIcons.Add, contentDescription = "Increase copies", modifier = Modifier.size(18.dp))
+                                    }
                                 }
                             }
                         }
 
-                        // Color Mode
                         OptionSection("Color") {
                             val modes = if (caps.supportsColor) ColorMode.entries else listOf(ColorMode.GRAYSCALE)
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -349,59 +373,58 @@ fun PrintScreen(
                                     FilterChip(
                                         selected = options.colorMode == mode,
                                         onClick = { onUpdateOptions { it.copy(colorMode = mode) } },
+                                        shape = CircleShape,
                                         label = { Text(mode.displayName) }
                                     )
                                 }
                             }
                         }
 
-                        // Duplex
                         OptionSection("Two-Sided (Duplex)") {
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 caps.supportedSides.forEach { duplex ->
                                     FilterChip(
                                         selected = options.duplexMode == duplex,
                                         onClick = { onUpdateOptions { it.copy(duplexMode = duplex) } },
+                                        shape = CircleShape,
                                         label = { Text(duplex.displayName) }
                                     )
                                 }
                             }
                         }
 
-                        // Paper Size dropdown
                         PaperSizeDropdown(
                             selected = options.paperSize,
                             options = caps.supportedPaperSizes,
                             onSelected = { size -> onUpdateOptions { it.copy(paperSize = size) } }
                         )
 
-                        // Quality
                         OptionSection("Quality") {
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 caps.supportedQualities.forEach { quality ->
                                     FilterChip(
                                         selected = options.quality == quality,
                                         onClick = { onUpdateOptions { it.copy(quality = quality) } },
+                                        shape = CircleShape,
                                         label = { Text(quality.displayName) }
                                     )
                                 }
                             }
                         }
 
-                        // Orientation
                         OptionSection("Orientation") {
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 PageOrientation.entries.forEach { orient ->
                                     FilterChip(
                                         selected = options.orientation == orient,
                                         onClick = { onUpdateOptions { it.copy(orientation = orient) } },
+                                        shape = CircleShape,
                                         label = { Text(orient.displayName) }
                                     )
                                 }
                             }
                         }
 
-                        // Page Range
                         if (doc.pageCount > 1) {
                             OutlinedTextField(
                                 value = options.pageRangeText,
@@ -412,14 +435,14 @@ fun PrintScreen(
                                 supportingText = state.pageRangeError?.let { msg -> { Text(msg) } },
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(12.dp)
+                                shape = CircleShape
                             )
                         }
                     }
                 }
             }
 
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(24.dp))
         }
     }
 }
@@ -457,7 +480,7 @@ private fun PaperSizeDropdown(
             modifier = Modifier
                 .fillMaxWidth()
                 .menuAnchor(MenuAnchorType.PrimaryNotEditable),
-            shape = RoundedCornerShape(12.dp)
+            shape = CircleShape
         )
         ExposedDropdownMenu(
             expanded = expanded,

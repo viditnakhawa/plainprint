@@ -6,6 +6,7 @@ import android.content.Intent
 import android.graphics.*
 import android.graphics.pdf.PdfDocument
 import android.graphics.pdf.PdfRenderer
+import android.media.ExifInterface
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -430,9 +431,13 @@ class DocumentProcessor(private val context: Context) {
         }
         val sample = computeInSampleSize(boundsOpts.outWidth, boundsOpts.outHeight, maxDim)
         val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
-        context.contentResolver.openInputStream(uri)?.use {
+        val raw = context.contentResolver.openInputStream(uri)?.use {
             BitmapFactory.decodeStream(it, null, decodeOpts)
-        }
+        } ?: return null
+        val exifRot = context.contentResolver.openInputStream(uri)?.use {
+            exifRotationDegrees(ExifInterface(it))
+        } ?: 0
+        applyRotationAndRecycle(raw, exifRot)
     }.getOrNull()
 
     private fun decodeBitmapFromFile(file: File, maxDim: Int): Bitmap? = runCatching {
@@ -440,8 +445,26 @@ class DocumentProcessor(private val context: Context) {
         BitmapFactory.decodeFile(file.absolutePath, boundsOpts)
         val sample = computeInSampleSize(boundsOpts.outWidth, boundsOpts.outHeight, maxDim)
         val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
-        BitmapFactory.decodeFile(file.absolutePath, decodeOpts)
+        val raw = BitmapFactory.decodeFile(file.absolutePath, decodeOpts) ?: return null
+        val exifRot = runCatching { exifRotationDegrees(ExifInterface(file.absolutePath)) }.getOrDefault(0)
+        applyRotationAndRecycle(raw, exifRot)
     }.getOrNull()
+
+    private fun exifRotationDegrees(exif: ExifInterface): Int = when (
+        exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+    ) {
+        ExifInterface.ORIENTATION_ROTATE_90 -> 90
+        ExifInterface.ORIENTATION_ROTATE_180 -> 180
+        ExifInterface.ORIENTATION_ROTATE_270 -> 270
+        else -> 0
+    }
+
+    private fun applyRotationAndRecycle(raw: Bitmap, degrees: Int): Bitmap {
+        if (degrees == 0) return raw
+        val rotated = rotateBitmapIfNeeded(raw, degrees)
+        if (rotated !== raw) raw.recycle()
+        return rotated
+    }
 
     private fun computeInSampleSize(width: Int, height: Int, maxDim: Int): Int {
         var sample = 1

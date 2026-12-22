@@ -34,15 +34,15 @@ jobs:
       - name: Run core-printer unit tests
         run: ./gradlew :core-printer:test --no-daemon
 
-      - name: Build Debug APK
-        run: ./gradlew :app-android:assembleDebug --no-daemon
+      - name: Build Minimal Sideload APK
+        run: ./gradlew :app-android:assemblePreview --no-daemon
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ inputs.tag || github.ref_name }}
           name: PlainPrint ${{ inputs.tag || github.ref_name }}
-          files: app-android/build/outputs/apk/debug/app-android-debug.apk
+          files: app-android/build/outputs/apk/preview/app-android-preview.apk
           generate_release_notes: true
           prerelease: true
         env:

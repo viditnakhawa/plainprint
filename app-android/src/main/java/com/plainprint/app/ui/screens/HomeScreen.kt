@@ -1,21 +1,33 @@
 package com.plainprint.app.ui.screens
 
 import android.graphics.Color as AndroidColor
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -23,6 +35,8 @@ import androidx.compose.ui.unit.dp
 import com.plainprint.app.MainUiState
 import com.plainprint.app.data.RecentActivityItem
 import com.plainprint.app.data.RecentItemType
+import com.plainprint.app.ui.components.*
+import com.plainprint.app.ui.icons.AppIcons
 import com.plainprint.core.model.DiscoveredPrinter
 import com.plainprint.core.model.InkMarker
 import com.plainprint.core.model.PrinterState
@@ -48,12 +62,17 @@ fun HomeScreen(
                 title = {
                     Text(
                         "PlainPrint",
+                        style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold
                     )
                 },
                 actions = {
-                    TextButton(onClick = onOpenPrinters) {
-                        Icon(Icons.Rounded.Router, contentDescription = null, modifier = Modifier.size(18.dp))
+                    BouncyTonalPillButton(
+                        onClick = onOpenPrinters,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        modifier = Modifier.padding(end = 8.dp)
+                    ) {
+                        Icon(AppIcons.Router, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
                         Text(if (state.activePrinter == null) "Add Printer" else "Printers")
                     }
@@ -71,7 +90,7 @@ fun HomeScreen(
                 .padding(padding)
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
-            contentPadding = PaddingValues(top = 8.dp, bottom = 28.dp)
+            contentPadding = PaddingValues(top = 6.dp, bottom = 32.dp)
         ) {
             item {
                 PrinterStatusCard(
@@ -85,7 +104,7 @@ fun HomeScreen(
             }
 
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -93,7 +112,7 @@ fun HomeScreen(
                         PrimaryActionTile(
                             title = "Print",
                             subtitle = "PDF, photos, camera",
-                            icon = Icons.Rounded.Print,
+                            icon = AppIcons.Print,
                             enabled = state.activePrinter?.supportsPrint == true,
                             containerColor = MaterialTheme.colorScheme.primary,
                             contentColor = MaterialTheme.colorScheme.onPrimary,
@@ -103,7 +122,7 @@ fun HomeScreen(
                         PrimaryActionTile(
                             title = "Scan",
                             subtitle = "Flatbed & ADF",
-                            icon = Icons.Rounded.DocumentScanner,
+                            icon = AppIcons.DocumentScanner,
                             enabled = state.activePrinter?.supportsScan == true,
                             containerColor = MaterialTheme.colorScheme.primaryContainer,
                             contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -111,31 +130,48 @@ fun HomeScreen(
                             modifier = Modifier.weight(1f)
                         )
                     }
+
+                    val editInteraction = remember { MutableInteractionSource() }
+                    val editScale = rememberPressScale(editInteraction, pressedScale = 0.97f)
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .clickable(onClick = onOpenEditor),
-                        color = MaterialTheme.colorScheme.surface,
-                        shape = RoundedCornerShape(16.dp)
+                            .graphicsLayer {
+                                scaleX = editScale
+                                scaleY = editScale
+                            }
+                            .clip(RoundedCornerShape(24.dp))
+                            .clickable(interactionSource = editInteraction, indication = null, onClick = onOpenEditor),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+                        shape = RoundedCornerShape(24.dp)
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                                .padding(horizontal = 18.dp, vertical = 15.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
-                            Icon(
-                                Icons.Rounded.AutoFixHigh,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.secondary
-                            )
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.tertiaryContainer,
+                                modifier = Modifier.size(42.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        AppIcons.AutoFixHigh,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     "Prepare & Edit Files",
                                     style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold
+                                    fontWeight = FontWeight.Bold
                                 )
                                 Text(
                                     "Crop, B&W cleanup, merge, ID card 2-on-1, sign",
@@ -144,7 +180,7 @@ fun HomeScreen(
                                 )
                             }
                             Icon(
-                                Icons.Rounded.ChevronRight,
+                                AppIcons.ChevronRight,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -154,24 +190,20 @@ fun HomeScreen(
             }
 
             item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        "Recent Activity",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
+                Text(
+                    "Recent Activity",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(top = 4.dp)
+                )
             }
 
             if (state.recentItems.isEmpty()) {
                 item {
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        shape = RoundedCornerShape(16.dp)
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        shape = RoundedCornerShape(24.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                     ) {
                         Column(
                             modifier = Modifier
@@ -180,19 +212,19 @@ fun HomeScreen(
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Icon(
-                                Icons.Rounded.History,
+                                AppIcons.History,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(32.dp)
+                                modifier = Modifier.size(30.dp)
                             )
                             Spacer(Modifier.height(8.dp))
                             Text(
                                 "No jobs yet",
                                 style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Medium
+                                fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                "Printed and scanned documents show up here for quick access.",
+                                "Printed and scanned documents show up here for one-tap reuse.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -217,37 +249,41 @@ private fun PrinterStatusCard(
     onRefresh: () -> Unit,
     onSetupClick: () -> Unit
 ) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .animateContentSize(animationSpec = ExpressiveMotion.bouncySpring()),
+        shape = RoundedCornerShape(28.dp),
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 2.dp,
+        shadowElevation = 2.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
     ) {
         if (printer == null) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant),
-                        contentAlignment = Alignment.Center
+                    Surface(
+                        modifier = Modifier.size(48.dp),
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh
                     ) {
-                        Icon(Icons.Rounded.PrintDisabled, contentDescription = null)
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(AppIcons.PrintDisabled, contentDescription = null)
+                        }
                     }
                     Column {
                         Text(
                             "No printer connected",
                             style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.Bold
                         )
                         Text(
                             "Find your HP Smart Tank 750 on Wi-Fi or enter its IP.",
@@ -256,30 +292,54 @@ private fun PrinterStatusCard(
                         )
                     }
                 }
-                Button(
+                BouncyPillButton(
                     onClick = onSetupClick,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp)
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(AppIcons.Search, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
                     Text("Find Printer")
                 }
             }
         } else {
-            val dotColor = when {
-                errorText != null -> MaterialTheme.colorScheme.error
-                status?.state == PrinterState.READY -> Color(0xFF16A34A)
-                status?.state == PrinterState.PROCESSING -> Color(0xFF0284C7)
-                status?.state == PrinterState.STOPPED -> Color(0xFFEA580C)
-                else -> Color(0xFF64748B)
+            val (pillLabel, dotColor, pillBg, pillFg) = when {
+                errorText != null -> Quad(
+                    "Offline",
+                    MaterialTheme.colorScheme.error,
+                    MaterialTheme.colorScheme.errorContainer,
+                    MaterialTheme.colorScheme.onErrorContainer
+                )
+                status?.state == PrinterState.READY -> Quad(
+                    "Ready",
+                    Color(0xFF16A34A),
+                    Color(0xFFDCFCE7),
+                    Color(0xFF14532D)
+                )
+                status?.state == PrinterState.PROCESSING -> Quad(
+                    "Printing",
+                    Color(0xFF0284C7),
+                    Color(0xFFE0F2FE),
+                    Color(0xFF0C4A6E)
+                )
+                status?.state == PrinterState.STOPPED -> Quad(
+                    "Attention",
+                    Color(0xFFEA580C),
+                    Color(0xFFFFEDD5),
+                    Color(0xFF7C2D12)
+                )
+                else -> Quad(
+                    "Connected",
+                    Color(0xFF64748B),
+                    MaterialTheme.colorScheme.surfaceContainerHigh,
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
             val message = errorText ?: status?.friendlyMessage ?: "Tap refresh to check status"
 
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(18.dp),
+                    .padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Row(
@@ -291,23 +351,29 @@ private fun PrinterStatusCard(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(10.dp)
-                                    .clip(CircleShape)
-                                    .background(dotColor)
+                            ExpressiveStatusPill(
+                                label = pillLabel,
+                                dotColor = dotColor,
+                                containerColor = pillBg,
+                                contentColor = pillFg
                             )
                             Text(
-                                printer.name,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                printer.ipAddress,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            printer.name,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                         Spacer(Modifier.height(2.dp))
                         Text(
-                            "${printer.ipAddress} · $message",
+                            message,
                             style = MaterialTheme.typography.bodySmall,
                             color = if (errorText != null) MaterialTheme.colorScheme.error
                             else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -315,53 +381,59 @@ private fun PrinterStatusCard(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    IconButton(onClick = onRefresh, enabled = !isRefreshing) {
-                        if (isRefreshing) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp
-                            )
-                        } else {
-                            Icon(Icons.Rounded.Refresh, contentDescription = "Refresh status")
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerLow
+                    ) {
+                        IconButton(onClick = onRefresh, enabled = !isRefreshing) {
+                            if (isRefreshing) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp
+                                )
+                            } else {
+                                Icon(AppIcons.Refresh, contentDescription = "Refresh status")
+                            }
                         }
                     }
                 }
 
-                // Capability badges
+                // Capability pills
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (printer.supportsPrint) {
-                        CapabilityPill("IPP Print")
-                    }
-                    if (printer.supportsScan) {
-                        CapabilityPill("eSCL Scan")
-                    }
-                    if (status?.capabilities?.supportsDuplex == true) {
-                        CapabilityPill("Auto Duplex")
-                    }
+                    if (printer.supportsPrint) CapabilityPill("IPP Print")
+                    if (printer.supportsScan) CapabilityPill("eSCL Scan")
+                    if (status?.capabilities?.supportsDuplex == true) CapabilityPill("Auto Duplex")
                 }
 
-                // Ink tank level bars
                 val markers = status?.markers.orEmpty()
-                if (markers.isNotEmpty()) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
-                    InkLevelsSection(markers)
+                AnimatedVisibility(
+                    visible = markers.isNotEmpty(),
+                    enter = fadeIn() + expandVertically(animationSpec = ExpressiveMotion.bouncySpring()),
+                    exit = fadeOut() + shrinkVertically()
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                        InkLevelsSection(markers)
+                    }
                 }
             }
         }
     }
 }
 
+private data class Quad<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
+
 @Composable
 private fun CapabilityPill(label: String) {
     Surface(
-        shape = RoundedCornerShape(8.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerLow
     ) {
         Text(
             label,
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
         )
     }
 }
@@ -383,6 +455,18 @@ private fun InkLevelsSection(markers: List<InkMarker>) {
                     Color(AndroidColor.parseColor(marker.colorHex ?: "#64748B"))
                 }.getOrDefault(MaterialTheme.colorScheme.secondary)
 
+                val targetProgress = if (marker.isKnownPercent) {
+                    (marker.levelPercent / 100f).coerceIn(0f, 1f)
+                } else 0f
+                val animatedProgress by animateFloatAsState(
+                    targetValue = targetProgress,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioLowBouncy,
+                        stiffness = Spring.StiffnessLow
+                    ),
+                    label = "inkLevel"
+                )
+
                 Column(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -394,7 +478,7 @@ private fun InkLevelsSection(markers: List<InkMarker>) {
                         Text(
                             shortInkLabel(marker.name),
                             style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Medium,
+                            fontWeight = FontWeight.Bold,
                             maxLines = 1
                         )
                         Text(
@@ -405,15 +489,13 @@ private fun InkLevelsSection(markers: List<InkMarker>) {
                         )
                     }
                     LinearProgressIndicator(
-                        progress = {
-                            if (marker.isKnownPercent) (marker.levelPercent / 100f).coerceIn(0f, 1f) else 0f
-                        },
+                        progress = { animatedProgress },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(7.dp)
-                            .clip(RoundedCornerShape(4.dp)),
+                            .height(8.dp)
+                            .clip(CircleShape),
                         color = barColor,
-                        trackColor = MaterialTheme.colorScheme.surfaceVariant
+                        trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
                     )
                 }
             }
@@ -443,22 +525,38 @@ private fun PrimaryActionTile(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val interaction = remember { MutableInteractionSource() }
+    val scale = rememberPressScale(interaction, pressedScale = if (enabled) 0.94f else 1f)
+
     Surface(
         modifier = modifier
-            .height(128.dp)
-            .clip(RoundedCornerShape(20.dp))
-            .clickable(enabled = enabled, onClick = onClick),
-        color = if (enabled) containerColor else MaterialTheme.colorScheme.surfaceVariant,
-        contentColor = if (enabled) contentColor else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
-        shape = RoundedCornerShape(20.dp)
+            .height(136.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(RoundedCornerShape(28.dp))
+            .clickable(enabled = enabled, interactionSource = interaction, indication = null, onClick = onClick),
+        color = if (enabled) containerColor else MaterialTheme.colorScheme.surfaceContainerHigh,
+        contentColor = if (enabled) contentColor else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+        shape = RoundedCornerShape(28.dp),
+        shadowElevation = if (enabled) 3.dp else 0.dp
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(18.dp),
+                .padding(20.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            Icon(icon, contentDescription = null, modifier = Modifier.size(32.dp))
+            Surface(
+                shape = CircleShape,
+                color = if (enabled) contentColor.copy(alpha = 0.14f) else Color.Transparent,
+                modifier = Modifier.size(44.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(icon, contentDescription = null, modifier = Modifier.size(24.dp))
+                }
+            }
             Column {
                 Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 Text(
@@ -475,12 +573,21 @@ private fun PrimaryActionTile(
 @Composable
 private fun RecentItemRow(item: RecentActivityItem, onClick: () -> Unit) {
     val timeText = SimpleDateFormat("MMM d, HH:mm", Locale.getDefault()).format(Date(item.timestampMs))
-    Card(
+    val interaction = remember { MutableInteractionSource() }
+    val scale = rememberPressScale(interaction, pressedScale = 0.97f)
+
+    Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick),
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(RoundedCornerShape(20.dp))
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
     ) {
         Row(
             modifier = Modifier
@@ -489,24 +596,24 @@ private fun RecentItemRow(item: RecentActivityItem, onClick: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant),
-                contentAlignment = Alignment.Center
+            Surface(
+                modifier = Modifier.size(42.dp),
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainerLow
             ) {
-                Icon(
-                    if (item.type == RecentItemType.PRINT) Icons.Rounded.Print else Icons.Rounded.DocumentScanner,
-                    contentDescription = null,
-                    modifier = Modifier.size(20.dp)
-                )
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        if (item.type == RecentItemType.PRINT) AppIcons.Print else AppIcons.DocumentScanner,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     item.title,
                     style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Medium,
+                    fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
