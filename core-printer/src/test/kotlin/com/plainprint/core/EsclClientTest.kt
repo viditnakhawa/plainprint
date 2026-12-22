@@ -153,4 +153,47 @@ class EsclClientTest {
         val done = events.last() as ScanEvent.Completed
         assertEquals(2, done.totalPages)
     }
+
+    @Test
+    fun `EsclXmlParser rejects DOCTYPE and ENTITY declarations`() {
+        val doctypeXml = """
+            <?xml version="1.0"?>
+            <!DOCTYPE foo [<!ENTITY xxe SYSTEM "file:///etc/passwd">]>
+            <scan:ScannerCapabilities xmlns:scan="http://schemas.hp.com/imaging/escl/2011/05/03">
+                <pwg:Version xmlns:pwg="http://www.pwg.org/schemas/2010/12/sm">&xxe;</pwg:Version>
+            </scan:ScannerCapabilities>
+        """.trimIndent()
+        val failed = runCatching { EsclXmlParser.parseCapabilities(doctypeXml) }
+        assertTrue(failed.isFailure)
+        assertTrue(failed.exceptionOrNull() is IllegalArgumentException)
+    }
+
+    @Test
+    fun `EsclClient rejects cross-host Location header without logging full URL`() = runTest {
+        val logs = mutableListOf<String>()
+        val client = EsclClient(securityLog = { logs.add(it) })
+        val badHost = "http://evil.example.com:8080/eSCL/ScanJobs/secret-id-123"
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(201)
+                .addHeader("Location", badHost)
+        )
+        val baseUrl = server.url("/eSCL").toString()
+        val res = client.startScanJob(baseUrl, ScanJobOptions(source = ScanSource.PLATEN))
+        assertTrue(res.isFailure)
+        assertEquals(1, logs.size)
+        assertTrue(logs.first().contains("host mismatch"))
+        assertTrue(!logs.first().contains("secret-id-123"))
+        assertTrue(!logs.first().contains("evil.example.com"))
+    }
+
+    @Test
+    fun `EsclClient allows absolute Location header matching connected host`() {
+        val client = EsclClient()
+        val resolved = client.resolveJobUri(
+            "http://192.168.1.50:8080/eSCL",
+            "https://192.168.1.50/eSCL/ScanJobs/job-42"
+        )
+        assertEquals("https://192.168.1.50/eSCL/ScanJobs/job-42", resolved)
+    }
 }

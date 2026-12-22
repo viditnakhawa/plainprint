@@ -123,16 +123,43 @@ enum class PageOrientation(val ippEnum: Int?, val displayName: String) {
     LANDSCAPE(4, "Landscape")
 }
 
+data class UnprintableMarginsMm(
+    val topMm: Float,
+    val bottomMm: Float,
+    val leftMm: Float,
+    val rightMm: Float
+) {
+    val hasAnyMargin: Boolean
+        get() = topMm > 0.01f || bottomMm > 0.01f || leftMm > 0.01f || rightMm > 0.01f
+}
+
+enum class PrintSizeMode(val displayName: String) {
+    FIT("Fit"),
+    FILL("Fill"),
+    ACTUAL_SIZE("Actual"),
+    CUSTOM_SCALE("Scale %"),
+    EXACT_SIZE("Exact")
+}
+
+enum class MarginPreset(val displayName: String, val defaultMm: Float?) {
+    NONE("None", 0f),
+    NARROW("Narrow", 6f),
+    NORMAL("Normal", 12f),
+    CUSTOM("Custom", null)
+}
+
 data class PrinterCapabilities(
     val supportedPaperSizes: List<PaperSize> = listOf(PaperSize.A4, PaperSize.LETTER),
     val defaultPaperSize: PaperSize = PaperSize.A4,
     val supportsColor: Boolean = true,
     val supportedSides: List<DuplexMode> = listOf(DuplexMode.NONE, DuplexMode.LONG_EDGE, DuplexMode.SHORT_EDGE),
     val supportedQualities: List<PrintQuality> = listOf(PrintQuality.DRAFT, PrintQuality.NORMAL, PrintQuality.BEST),
-    val supportedFormats: List<String> = listOf("application/pdf", "image/jpeg", "image/pwg-raster"),
+    val supportedFormats: List<String> = emptyList(),
     val supportsCancelJob: Boolean = true,
     val pwgResolutionsDpi: List<Int> = emptyList(),
-    val pwgSheetBack: String = "normal"
+    val pwgColorTypes: List<String> = emptyList(),
+    val pwgSheetBack: String? = null,
+    val unprintableMarginsMm: UnprintableMarginsMm? = null
 ) {
     val supportsDuplex: Boolean
         get() = supportedSides.any { it != DuplexMode.NONE }
@@ -159,11 +186,25 @@ data class PrintJobOptions(
     val orientation: PageOrientation = PageOrientation.AUTO,
     val quality: PrintQuality = PrintQuality.NORMAL,
     val pageRangeText: String = "",
-    val documentFormat: String = "application/pdf",
-    val marginMm: Int = 0,
+    val documentFormat: String = "",
+    val sizeMode: PrintSizeMode = PrintSizeMode.FIT,
     val scalePercent: Int = 100,
-    val fitToPage: Boolean = true
-)
+    val exactWidthMm: Float? = null,
+    val exactHeightMm: Float? = null,
+    val lockAspectRatio: Boolean = true,
+    val marginPreset: MarginPreset = MarginPreset.NONE,
+    val marginTopMm: Float = 0f,
+    val marginBottomMm: Float = 0f,
+    val marginLeftMm: Float = 0f,
+    val marginRightMm: Float = 0f,
+    val marginsLinked: Boolean = true,
+    val offsetXMm: Float = 0f,
+    val offsetYMm: Float = 0f,
+    val sourceRotationDegrees: Int = 0
+) {
+    val marginMm: Int get() = marginTopMm.toInt()
+    val fitToPage: Boolean get() = sizeMode != PrintSizeMode.FILL
+}
 
 enum class JobState {
     PENDING,

@@ -16,10 +16,12 @@ class EndpointProbe(
         connectTimeoutSeconds = 3,
         readTimeoutSeconds = 5,
         writeTimeoutSeconds = 5
-    )
+    ),
+    private val clientForPrinter: ((printerId: String, host: String, port: Int) -> OkHttpClient)? = null,
+    private val clientForUrl: ((url: String) -> OkHttpClient)? = null
 ) {
-    private val ippClient = IppClient(httpClient)
-    private val esclClient = EsclClient(httpClient)
+    private val ippClient = IppClient(httpClient = httpClient, clientForPrinter = clientForPrinter)
+    private val esclClient = EsclClient(httpClient = httpClient, clientForUrl = clientForUrl)
 
     private val ippCandidates = listOf(
         Triple(false, 631, "/ipp/print"),
@@ -51,6 +53,7 @@ class EndpointProbe(
         var matchedPrinter: DiscoveredPrinter? = null
         var detectedName: String? = null
         var detectedModel: String? = null
+        var pendingCertError: SelfSignedCertException? = null
 
         for ((useTls, port, path) in ippCandidates) {
             val candidate = DiscoveredPrinter(
@@ -70,6 +73,13 @@ class EndpointProbe(
                 detectedModel = info.makeAndModel
                 detectedName = info.makeAndModel ?: "Printer ($cleanHost)"
                 break
+            } else {
+                val cause = status.exceptionOrNull()
+                if (cause is SelfSignedCertException) {
+                    pendingCertError = cause
+                } else if (cause?.cause is SelfSignedCertException) {
+                    pendingCertError = cause.cause as SelfSignedCertException
+                }
             }
         }
 
@@ -86,10 +96,18 @@ class EndpointProbe(
                     detectedName = detectedModel ?: "Scanner ($cleanHost)"
                 }
                 break
+            } else if (pendingCertError == null) {
+                val cause = caps.exceptionOrNull()
+                if (cause is SelfSignedCertException) {
+                    pendingCertError = cause
+                } else if (cause?.cause is SelfSignedCertException) {
+                    pendingCertError = cause.cause as SelfSignedCertException
+                }
             }
         }
 
         if (matchedPrinter == null && detectedEsclUrl == null) {
+            pendingCertError?.let { return@withContext Result.failure(it) }
             return@withContext Result.failure(
                 IllegalStateException(
                     "Couldn't reach an IPP or eSCL printer at $cleanHost. Check that your phone and printer are on the same Wi-Fi."

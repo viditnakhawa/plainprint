@@ -11,12 +11,18 @@ import com.plainprint.app.data.RecentItemType
 import com.plainprint.app.discovery.NsdPrinterDiscovery
 import com.plainprint.app.documents.DocumentProcessor
 import com.plainprint.app.documents.PreparedDocument
+import com.plainprint.app.documents.SavedScanResult
+import com.plainprint.app.documents.ScanSaveOptions
 import com.plainprint.app.editor.EditablePage
 import com.plainprint.app.editor.EditorEngine
 import com.plainprint.core.escl.EsclClient
 import com.plainprint.core.ipp.IppClient
 import com.plainprint.core.model.*
 import com.plainprint.core.net.EndpointProbe
+import com.plainprint.core.net.LanHttpClientFactory
+import com.plainprint.core.net.PendingCertApproval
+import com.plainprint.core.net.SelfSignedCertException
+import com.plainprint.core.raster.PwgRasterEncoder
 import com.plainprint.core.util.PageRangeParser
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -40,6 +46,9 @@ data class MainUiState(
     val isProbingManualIp: Boolean = false,
     val manualProbeError: String? = null,
 
+    // TLS per-printer self-signed certificate approval
+    val pendingCertApproval: PendingCertApproval? = null,
+
     // Recent activity
     val recentItems: List<RecentActivityItem> = emptyList(),
 
@@ -61,6 +70,10 @@ data class MainUiState(
     val scannedPages: List<ScannedPage> = emptyList(),
     val scanError: String? = null,
     val scanStatusMessage: String? = null,
+    val isSavingScan: Boolean = false,
+    val lastSavedScan: SavedScanResult? = null,
+    val scanFolderTreeUri: Uri? = null,
+    val scanFolderLabel: String = "Downloads/PlainPrint",
 
     // Phase 2: In-App Editor
     val editorPages: List<EditablePage> = emptyList(),
@@ -82,11 +95,46 @@ data class MainUiState(
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
+    @Volatile
+    private var approvedCerts: Map<String, String> = emptyMap()
+    private var pendingCertRetryAction: (() -> Unit)? = null
+
+    private fun buildClientForPrinter(
+        printerId: String,
+        host: String,
+        port: Int,
+        readTimeoutSeconds: Long = 60
+    ) = LanHttpClientFactory.create(
+        readTimeoutSeconds = readTimeoutSeconds,
+        printerId = printerId,
+        expectedHost = host,
+        expectedPort = port,
+        approvedFingerprintProvider = { id -> approvedCerts[id] }
+    )
+
+    private fun buildClientForUrl(url: String, readTimeoutSeconds: Long = 90) = run {
+        val parsed = runCatching { java.net.URI(url) }.getOrNull()
+        val host = parsed?.host ?: ""
+        val port = parsed?.port?.takeIf { it > 0 } ?: if (parsed?.scheme == "https") 443 else 80
+        val matchedId = _uiState.value.savedPrinters
+            .firstOrNull { it.ipAddress.equals(host, ignoreCase = true) }?.id
+            ?: _uiState.value.activePrinter?.takeIf { it.ipAddress.equals(host, ignoreCase = true) }?.id
+            ?: "manual-$host"
+        buildClientForPrinter(matchedId, host, port, readTimeoutSeconds)
+    }
+
     private val store = PrinterStore(application)
     private val discovery = NsdPrinterDiscovery(application)
-    private val ippClient = IppClient()
-    private val esclClient = EsclClient()
-    private val endpointProbe = EndpointProbe()
+    private val ippClient = IppClient(
+        clientForPrinter = { id, host, port -> buildClientForPrinter(id, host, port, readTimeoutSeconds = 60) }
+    )
+    private val esclClient = EsclClient(
+        clientForUrl = { url -> buildClientForUrl(url, readTimeoutSeconds = 90) }
+    )
+    private val endpointProbe = EndpointProbe(
+        clientForPrinter = { id, host, port -> buildClientForPrinter(id, host, port, readTimeoutSeconds = 6) },
+        clientForUrl = { url -> buildClientForUrl(url, readTimeoutSeconds = 6) }
+    )
     val documents = DocumentProcessor(application)
     val editorEngine = EditorEngine(application)
 
@@ -101,6 +149,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val openPrintEvents: SharedFlow<Unit> = navigateToPrintRequest.asSharedFlow()
 
     init {
+        documents.cleanupStaleTempFiles()
+        editorEngine.cleanupStaleTempFiles()
+        viewModelScope.launch {
+            store.approvedCertFingerprints.collect { map ->
+                approvedCerts = map
+            }
+        }
         viewModelScope.launch {
             combine(
                 store.savedPrinters,
@@ -125,6 +180,46 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
+    }
+
+    private fun extractCertException(err: Throwable?): SelfSignedCertException? {
+        var curr: Throwable? = err
+        var depth = 0
+        while (curr != null && depth < 6) {
+            if (curr is SelfSignedCertException) return curr
+            curr = curr.cause
+            depth++
+        }
+        return null
+    }
+
+    private fun handleCertExceptionIfAny(err: Throwable?, retry: () -> Unit): Boolean {
+        val certErr = extractCertException(err) ?: return false
+        pendingCertRetryAction = retry
+        _uiState.update { it.copy(pendingCertApproval = certErr.certInfo) }
+        return true
+    }
+
+    fun approvePendingCertificate() {
+        val pending = _uiState.value.pendingCertApproval ?: return
+        val retry = pendingCertRetryAction
+        pendingCertRetryAction = null
+        viewModelScope.launch {
+            store.approveCertFingerprint(pending.printerId, pending.sha256Fingerprint)
+            approvedCerts = approvedCerts + (pending.printerId to pending.sha256Fingerprint.trim().uppercase())
+            _uiState.update {
+                it.copy(
+                    pendingCertApproval = null,
+                    snackbarMessage = "Trusted certificate for ${pending.host}"
+                )
+            }
+            retry?.invoke()
+        }
+    }
+
+    fun dismissPendingCertificate() {
+        pendingCertRetryAction = null
+        _uiState.update { it.copy(pendingCertApproval = null) }
     }
 
     private data class Quad<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
@@ -156,10 +251,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
             }.onFailure { err ->
+                val isCert = handleCertExceptionIfAny(err) { refreshActivePrinterStatus() }
                 _uiState.update {
                     it.copy(
                         isRefreshingStatus = false,
-                        statusError = err.message ?: "Printer unreachable — check Wi-Fi connection."
+                        statusError = if (isCert) {
+                            "Certificate approval required before connecting."
+                        } else {
+                            "Printer unreachable — check Wi-Fi connection and tap Refresh."
+                        }
                     )
                 }
             }
@@ -226,10 +326,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 onSuccess()
             }.onFailure { err ->
+                val isCert = handleCertExceptionIfAny(err) { probeAndAddManualIp(ipInput, onSuccess) }
                 _uiState.update {
                     it.copy(
                         isProbingManualIp = false,
-                        manualProbeError = err.message ?: "Could not reach printer"
+                        manualProbeError = if (isCert) {
+                            "Approve the printer's self-signed certificate to continue."
+                        } else {
+                            "Couldn't reach a printer at that IP address. Verify Wi-Fi and IP."
+                        }
                     )
                 }
             }
@@ -305,18 +410,69 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         printPollJob?.cancel()
         viewModelScope.launch {
             _uiState.update { it.copy(isPrinting = true, printError = null, activePrintJob = null) }
-            val pdfBytes = documents.buildPrintablePdfBytes(
-                document = doc,
-                selectedZeroBasedPages = selectedPages,
-                paperSize = options.paperSize,
-                grayscale = options.colorMode == ColorMode.GRAYSCALE
-            ).getOrElse { err ->
-                _uiState.update { it.copy(isPrinting = false, printError = err.message ?: "Failed to prepare file") }
+
+            // Always read live document-format-supported from printer capabilities before submitting
+            var caps = _uiState.value.printerStatus?.capabilities
+            if (caps == null || caps.supportedFormats.isEmpty()) {
+                val statusRes = ippClient.getPrinterStatus(printer)
+                statusRes.onSuccess { status ->
+                    caps = status.capabilities
+                    _uiState.update { it.copy(printerStatus = status, statusError = null) }
+                }.onFailure { err ->
+                    val isCert = handleCertExceptionIfAny(err) { submitPrintJob() }
+                    _uiState.update {
+                        it.copy(
+                            isPrinting = false,
+                            printError = if (isCert) {
+                                "Approve the printer's certificate to print."
+                            } else {
+                                "Could not query printer formats. Check Wi-Fi and tap Refresh."
+                            }
+                        )
+                    }
+                    return@launch
+                }
+            }
+
+            val resolvedCaps = caps ?: PrinterCapabilities()
+            val targetFormat = PwgRasterEncoder.chooseDocumentFormat(resolvedCaps.supportedFormats)
+            if (targetFormat == null) {
+                val reported = if (resolvedCaps.supportedFormats.isEmpty()) "none reported"
+                else resolvedCaps.supportedFormats.joinToString(", ")
+                _uiState.update {
+                    it.copy(
+                        isPrinting = false,
+                        printError = "This printer does not advertise PDF, PWG Raster, or JPEG. Reported formats: $reported."
+                    )
+                }
                 return@launch
             }
 
-            val sendOptions = options.copy(documentFormat = "application/pdf")
-            val result = ippClient.printJob(printer, pdfBytes, sendOptions)
+            val payload = documents.buildPrintPayload(
+                document = doc,
+                selectedZeroBasedPages = selectedPages,
+                options = options,
+                capabilities = resolvedCaps,
+                targetFormat = targetFormat
+            ).getOrElse {
+                _uiState.update {
+                    it.copy(isPrinting = false, printError = "Could not prepare the document for printing. Try a smaller file or Fit mode.")
+                }
+                return@launch
+            }
+
+            val sendOptions = options.copy(documentFormat = payload.documentFormat)
+            val result = try {
+                val bytes = payload.file.readBytes()
+                ippClient.printJob(printer, bytes, sendOptions)
+            } catch (e: Exception) {
+                Result.failure(e)
+            } finally {
+                if (payload.isTemporary) {
+                    documents.deleteTempFile(payload.file)
+                }
+            }
+
             result.onSuccess { initialJob ->
                 _uiState.update { it.copy(isPrinting = false, activePrintJob = initialJob) }
                 store.addRecentItem(
@@ -326,17 +482,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         subtitle = "${selectedPages.size} page(s) · ${options.copies}× · ${options.colorMode.displayName}",
                         type = RecentItemType.PRINT,
                         timestampMs = System.currentTimeMillis(),
-                        localUri = documents.shareableUriForFile(doc.file).toString()
+                        localUri = null
                     )
                 )
                 if (initialJob.jobId > 0 || !initialJob.jobUri.isNullOrBlank()) {
                     pollPrintJob(printer, initialJob)
                 }
             }.onFailure { err ->
+                val isCert = handleCertExceptionIfAny(err) { submitPrintJob() }
+                val msg = if (isCert) {
+                    "Approve the printer's certificate to print."
+                } else if (err is com.plainprint.core.ipp.IppException) {
+                    err.message ?: "Printer rejected the job."
+                } else {
+                    "Could not send job to printer. Check Wi-Fi and try again."
+                }
                 _uiState.update {
                     it.copy(
                         isPrinting = false,
-                        printError = err.message ?: "Print job failed"
+                        printError = msg
                     )
                 }
             }
@@ -423,10 +587,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
                 .onFailure { err ->
+                    val isCert = handleCertExceptionIfAny(err) { loadScannerCapabilities(printer) }
                     _uiState.update {
                         it.copy(
                             isLoadingScannerCaps = false,
-                            scanError = err.message ?: "Could not read scanner capabilities"
+                            scanError = if (isCert) {
+                                "Approve the scanner's certificate before connecting."
+                            } else {
+                                "Could not read scanner settings. Check that the printer is awake and on the same Wi-Fi, then tap Retry."
+                            }
                         )
                     }
                 }
@@ -500,11 +669,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
                     is ScanEvent.Error -> {
+                        val isCert = handleCertExceptionIfAny(event.cause) { startScan(appendToExisting) }
                         _uiState.update {
                             it.copy(
                                 isScanning = false,
                                 activeScanJobUri = null,
-                                scanError = event.message,
+                                scanError = if (isCert) {
+                                    "Approve the scanner's certificate to scan."
+                                } else {
+                                    event.message
+                                },
                                 scanStatusMessage = null
                             )
                         }
@@ -554,62 +728,87 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun clearScannedPages() {
-        _uiState.update { it.copy(scannedPages = emptyList(), scanStatusMessage = null, scanError = null) }
+        _uiState.update {
+            it.copy(
+                scannedPages = emptyList(),
+                scanStatusMessage = null,
+                scanError = null,
+                lastSavedScan = null
+            )
+        }
     }
 
-    fun saveScansAsPdf() {
+    fun setScanFolder(treeUri: Uri?) {
+        if (treeUri == null) {
+            _uiState.update { it.copy(scanFolderTreeUri = null, scanFolderLabel = "Downloads/PlainPrint") }
+            return
+        }
+        val label = documents.queryFolderName(treeUri)
+        _uiState.update { it.copy(scanFolderTreeUri = treeUri, scanFolderLabel = label) }
+    }
+
+    fun dismissSavedScanBanner() {
+        _uiState.update { it.copy(lastSavedScan = null) }
+    }
+
+    fun saveScans(options: ScanSaveOptions) {
         val pages = _uiState.value.scannedPages
         if (pages.isEmpty()) return
+        val resolved = options.copy(
+            folderTreeUri = options.folderTreeUri ?: _uiState.value.scanFolderTreeUri,
+            folderLabel = if (options.folderTreeUri != null) options.folderLabel else _uiState.value.scanFolderLabel
+        )
         viewModelScope.launch {
-            val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-            runCatching {
-                val pdfFile = documents.buildPdfFromScannedPages(pages, "Scan_$stamp")
-                documents.saveToPublicDownloads(pdfFile, "application/pdf").getOrThrow()
-                pdfFile
-            }.onSuccess { pdfFile ->
-                store.addRecentItem(
-                    RecentActivityItem(
-                        id = UUID.randomUUID().toString(),
-                        title = pdfFile.name,
-                        subtitle = "${pages.size} scanned page(s) · Saved to Downloads/PlainPrint",
-                        type = RecentItemType.SCAN,
-                        timestampMs = System.currentTimeMillis(),
-                        localUri = documents.shareableUriForFile(pdfFile).toString()
+            _uiState.update { it.copy(isSavingScan = true, lastSavedScan = null, scanError = null) }
+            documents.saveScans(pages, resolved)
+                .onSuccess { saved ->
+                    store.addRecentItem(
+                        RecentActivityItem(
+                            id = UUID.randomUUID().toString(),
+                            title = resolved.fileName.ifBlank { "Scan (${saved.count})" },
+                            subtitle = "${pages.size} page(s) · ${resolved.format.displayName} · ${saved.locationLabel}",
+                            type = RecentItemType.SCAN,
+                            timestampMs = System.currentTimeMillis(),
+                            localUri = saved.primaryUri?.toString()
+                        )
                     )
-                )
-                _uiState.update { it.copy(snackbarMessage = "Saved ${pdfFile.name} to Downloads/PlainPrint") }
-            }.onFailure { err ->
-                _uiState.update { it.copy(snackbarMessage = err.message ?: "Save failed") }
-            }
-        }
-    }
-
-    fun saveScansAsImages() {
-        val pages = _uiState.value.scannedPages
-        if (pages.isEmpty()) return
-        viewModelScope.launch {
-            documents.saveScannedImagesToPublic(pages)
-                .onSuccess { count ->
-                    _uiState.update { it.copy(snackbarMessage = "Saved $count image(s) to Downloads/PlainPrint") }
+                    _uiState.update {
+                        it.copy(
+                            isSavingScan = false,
+                            lastSavedScan = saved,
+                            snackbarMessage = "Saved ${saved.count} ${resolved.format.displayName} file(s) to ${saved.locationLabel}"
+                        )
+                    }
                 }
-                .onFailure { err ->
-                    _uiState.update { it.copy(snackbarMessage = err.message ?: "Save failed") }
+                .onFailure {
+                    _uiState.update {
+                        it.copy(
+                            isSavingScan = false,
+                            snackbarMessage = "Could not save scan. Try another folder or format."
+                        )
+                    }
                 }
         }
     }
 
-    fun shareScansAsPdf() {
+    fun shareScans(options: ScanSaveOptions) {
         val pages = _uiState.value.scannedPages
         if (pages.isEmpty()) return
         viewModelScope.launch {
-            runCatching {
-                documents.buildPdfFromScannedPages(pages)
-            }.onSuccess { pdfFile ->
-                documents.shareFile(pdfFile, "application/pdf", "Share Scanned PDF")
-            }.onFailure { err ->
-                _uiState.update { it.copy(snackbarMessage = err.message ?: "Share failed") }
-            }
+            documents.shareScans(pages, options)
+                .onFailure {
+                    _uiState.update { it.copy(snackbarMessage = "Could not prepare scan to share.") }
+                }
         }
+    }
+
+    fun openLastSavedScan() {
+        val saved = _uiState.value.lastSavedScan ?: return
+        val uri = saved.primaryUri ?: return
+        documents.openSavedUri(uri, saved.primaryMimeType)
+            .onFailure {
+                _uiState.update { it.copy(snackbarMessage = "No app found to open this file.") }
+            }
     }
 
     fun printScannedPages(onReadyToPrint: () -> Unit) {

@@ -37,6 +37,13 @@ class EditorEngine(private val context: Context) {
     private val savedDocsDir: File
         get() = File(context.filesDir, "documents").apply { mkdirs() }
 
+    fun cleanupStaleTempFiles() {
+        runCatching {
+            val cutoff = System.currentTimeMillis() - 6 * 60 * 60 * 1000L
+            editorDir.listFiles()?.filter { it.lastModified() < cutoff }?.forEach { it.delete() }
+        }
+    }
+
     suspend fun importFromScannedPages(pages: List<ScannedPage>): Result<List<EditablePage>> =
         withContext(Dispatchers.IO) {
             runCatching {

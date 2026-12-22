@@ -25,16 +25,21 @@ class EsclException(message: String, val httpCode: Int? = null, cause: Throwable
  * Works with HP Smart Tank 750 flatbed + 35-sheet ADF over HTTP/HTTPS.
  */
 class EsclClient(
-    private val httpClient: OkHttpClient = LanHttpClientFactory.create(readTimeoutSeconds = 90)
+    private val httpClient: OkHttpClient = LanHttpClientFactory.create(readTimeoutSeconds = 90),
+    private val securityLog: (String) -> Unit = {},
+    private val clientForUrl: ((url: String) -> OkHttpClient)? = null
 ) {
     private val xmlMediaType = "text/xml; charset=utf-8".toMediaType()
+
+    private fun clientFor(url: String): OkHttpClient =
+        clientForUrl?.invoke(url) ?: httpClient
 
     suspend fun getCapabilities(esclBaseUrl: String): Result<ScannerCapabilities> =
         withContext(Dispatchers.IO) {
             runCatching {
                 val url = "${normalizeBaseUrl(esclBaseUrl)}/ScannerCapabilities"
                 val request = Request.Builder().url(url).get().build()
-                httpClient.newCall(request).execute().use { response ->
+                clientFor(url).newCall(request).execute().use { response ->
                     if (!response.isSuccessful) {
                         throw EsclException(
                             "Scanner capabilities failed (HTTP ${response.code})",
@@ -53,7 +58,7 @@ class EsclClient(
             runCatching {
                 val url = "${normalizeBaseUrl(esclBaseUrl)}/ScannerStatus"
                 val request = Request.Builder().url(url).get().build()
-                httpClient.newCall(request).execute().use { response ->
+                clientFor(request.url.toString()).newCall(request).execute().use { response ->
                     if (!response.isSuccessful) {
                         throw EsclException("Scanner status failed (HTTP ${response.code})", response.code)
                     }
@@ -77,7 +82,7 @@ class EsclClient(
                 .post(xml.toRequestBody(xmlMediaType))
                 .build()
 
-            httpClient.newCall(request).execute().use { response ->
+            clientFor(request.url.toString()).newCall(request).execute().use { response ->
                 if (response.code != 201 && !response.isSuccessful) {
                     val hint = when (response.code) {
                         503 -> "Scanner is busy — wait a moment and try again."
@@ -89,7 +94,9 @@ class EsclClient(
                 }
                 val location = response.header("Location")
                     ?: throw EsclException("Scanner did not return a job Location header")
-                resolveJobUri(base, location)
+                resolveJobUri(base, location) {
+                    securityLog("Rejected eSCL ScanJobs Location header: host mismatch")
+                }
             }
         }
     }
@@ -97,7 +104,7 @@ class EsclClient(
     suspend fun cancelScanJob(jobUri: String): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             val request = Request.Builder().url(jobUri).delete().build()
-            httpClient.newCall(request).execute().close()
+            clientFor(request.url.toString()).newCall(request).execute().close()
         }
     }
 
@@ -127,7 +134,7 @@ class EsclClient(
                 val nextUrl = "${jobUri.trimEnd('/')}/NextDocument"
                 val request = Request.Builder().url(nextUrl).get().build()
 
-                val outcome = httpClient.newCall(request).execute().use { response ->
+                val outcome = clientFor(request.url.toString()).newCall(request).execute().use { response ->
                     when (response.code) {
                         200 -> {
                             val bytes = response.body?.bytes() ?: ByteArray(0)
@@ -192,7 +199,15 @@ class EsclClient(
                 cancelScanJob(jobUri)
                 emit(ScanEvent.Cancelled)
             } else {
-                emit(ScanEvent.Error(e.message ?: "Scan failed", e))
+                val safeMsg = when (e) {
+                    is com.plainprint.core.net.SelfSignedCertException -> e.message ?: "Certificate approval required."
+                    is EsclException -> e.message ?: "Scan failed."
+                    is java.net.SocketTimeoutException -> "Scanner timed out. Check Wi-Fi and try again."
+                    is java.net.ConnectException, is java.net.UnknownHostException ->
+                        "Could not reach scanner. Check that your phone and printer share Wi-Fi."
+                    else -> "Scan interrupted. Please try again."
+                }
+                emit(ScanEvent.Error(safeMsg, e))
             }
         }
     }.flowOn(Dispatchers.IO)
@@ -209,14 +224,29 @@ class EsclClient(
         return if (trimmed.endsWith("/eSCL", ignoreCase = true)) trimmed else "$trimmed/eSCL"
     }
 
-    internal fun resolveJobUri(esclBaseUrl: String, locationHeader: String): String {
+    internal fun resolveJobUri(
+        esclBaseUrl: String,
+        locationHeader: String,
+        onRejectedHost: (() -> Unit)? = null
+    ): String {
         val trimmed = locationHeader.trim()
-        if (trimmed.startsWith("http://", ignoreCase = true) ||
+        val base = esclBaseUrl.toHttpUrlOrNull()
+            ?: throw EsclException("Invalid scanner address.")
+        val resolved = if (trimmed.startsWith("http://", ignoreCase = true) ||
             trimmed.startsWith("https://", ignoreCase = true)
         ) {
-            return trimmed
+            trimmed.toHttpUrlOrNull() ?: throw EsclException("Scanner returned an invalid job address.")
+        } else {
+            base.resolve(trimmed) ?: throw EsclException("Scanner returned an invalid job address.")
         }
-        val base = esclBaseUrl.toHttpUrlOrNull() ?: return trimmed
-        return base.resolve(trimmed)?.toString() ?: trimmed
+
+        if (!resolved.host.equals(base.host, ignoreCase = true)) {
+            onRejectedHost?.invoke()
+            throw EsclException("Scanner returned an unexpected job address from a different host.")
+        }
+        if (resolved.scheme != "http" && resolved.scheme != "https") {
+            throw EsclException("Scanner returned an unsupported job address scheme.")
+        }
+        return resolved.toString()
     }
 }

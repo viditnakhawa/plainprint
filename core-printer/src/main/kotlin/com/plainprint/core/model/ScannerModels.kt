@@ -13,7 +13,8 @@ enum class ScanColorMode(val esclValue: String, val displayName: String) {
 
 enum class ScanOutputFormat(val mimeType: String, val extension: String, val displayName: String) {
     PDF("application/pdf", "pdf", "PDF"),
-    JPEG("image/jpeg", "jpg", "JPEG")
+    JPEG("image/jpeg", "jpg", "JPEG"),
+    PNG("image/png", "png", "PNG")
 }
 
 data class ScanSourceCapabilities(

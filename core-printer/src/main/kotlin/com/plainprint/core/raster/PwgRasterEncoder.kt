@@ -242,16 +242,39 @@ object PwgRasterEncoder {
     }
 
     /**
-     * Resolves the best PWG Raster document format from the printer's advertised list.
+     * Resolves the best print document format strictly from the printer's advertised list.
+     * Preference order: application/pdf -> image/pwg-raster -> image/jpeg.
+     * Returns null when the list is empty or none of those formats are supported.
      */
     fun chooseDocumentFormat(supportedFormats: List<String>): String? {
-        if (supportedFormats.isEmpty()) return "application/pdf"
-        val lower = supportedFormats.map { it.lowercase() }
+        if (supportedFormats.isEmpty()) return null
+        val lower = supportedFormats.map { it.trim().lowercase() }
         return when {
             "application/pdf" in lower -> "application/pdf"
             MIME_TYPE in lower -> MIME_TYPE
             "image/jpeg" in lower -> "image/jpeg"
             else -> null
+        }
+    }
+
+    /**
+     * Selects the best supported PWG colorspace from `pwg-raster-document-type-supported`.
+     */
+    fun chooseColorSpace(
+        preferGrayscale: Boolean,
+        supportedTypes: List<String>
+    ): PwgColorSpace {
+        if (supportedTypes.isEmpty()) {
+            return if (preferGrayscale) PwgColorSpace.SGRAY else PwgColorSpace.SRGB
+        }
+        val lower = supportedTypes.map { it.lowercase() }
+        val hasGray = "sgray_8" in lower
+        val hasRgb = "srgb_8" in lower
+        return when {
+            preferGrayscale && hasGray -> PwgColorSpace.SGRAY
+            !preferGrayscale && hasRgb -> PwgColorSpace.SRGB
+            hasGray -> PwgColorSpace.SGRAY
+            else -> PwgColorSpace.SRGB
         }
     }
 

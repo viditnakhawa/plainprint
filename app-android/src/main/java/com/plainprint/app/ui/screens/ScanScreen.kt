@@ -26,14 +26,22 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.plainprint.app.MainUiState
+import com.plainprint.app.documents.ScanPdfPageMode
+import com.plainprint.app.documents.ScanSaveOptions
 import com.plainprint.app.ui.components.*
 import com.plainprint.app.ui.icons.AppIcons
 import com.plainprint.core.model.ScanColorMode
 import com.plainprint.core.model.ScanJobOptions
+import com.plainprint.core.model.ScanOutputFormat
 import com.plainprint.core.model.ScanSource
 import com.plainprint.core.model.ScannedPage
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -47,9 +55,11 @@ fun ScanScreen(
     onRotatePage: (Int) -> Unit,
     onRemovePage: (Int) -> Unit,
     onClearPages: () -> Unit,
-    onSavePdf: () -> Unit,
-    onSaveImages: () -> Unit,
-    onSharePdf: () -> Unit,
+    onPickSaveFolder: () -> Unit,
+    onResetSaveFolder: () -> Unit,
+    onSaveScans: (ScanSaveOptions) -> Unit,
+    onShareScans: (ScanSaveOptions) -> Unit,
+    onOpenSavedScan: () -> Unit,
     onPrintScans: () -> Unit,
     onEditScans: () -> Unit
 ) {
@@ -59,6 +69,7 @@ fun ScanScreen(
         }
     }
 
+    val colors = MaterialTheme.colorScheme
     val caps = state.scannerCapabilities
     val options = state.scanOptions
     val availableRes = caps?.availableResolutions(options.source) ?: listOf(150, 200, 300, 600)
@@ -67,12 +78,19 @@ fun ScanScreen(
     )
 
     var previewIndex by remember { mutableIntStateOf(0) }
+    var showExportSheet by remember { mutableStateOf(false) }
+    var exportModeIsShare by remember { mutableStateOf(false) }
+
+    var exportFormat by remember { mutableStateOf(ScanOutputFormat.PDF) }
+    var exportFileName by remember {
+        mutableStateOf("Scan_${SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())}")
+    }
+    var exportJpegQuality by remember { mutableIntStateOf(90) }
+    var exportPageMode by remember { mutableStateOf(ScanPdfPageMode.A4) }
+    var exportCombinePdf by remember { mutableStateOf(true) }
+
     LaunchedEffect(state.scannedPages.size) {
-        if (state.scannedPages.isNotEmpty()) {
-            previewIndex = state.scannedPages.lastIndex
-        } else {
-            previewIndex = 0
-        }
+        previewIndex = if (state.scannedPages.isNotEmpty()) state.scannedPages.lastIndex else 0
     }
 
     Scaffold(
@@ -88,7 +106,7 @@ fun ScanScreen(
                     if (state.scannedPages.isNotEmpty() && !state.isScanning) {
                         Surface(
                             shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            color = colors.surfaceContainerLow,
                             modifier = Modifier.padding(end = 8.dp)
                         ) {
                             IconButton(onClick = onClearPages) {
@@ -97,7 +115,7 @@ fun ScanScreen(
                         }
                     }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background)
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = colors.background)
             )
         },
         bottomBar = {
@@ -105,19 +123,19 @@ fun ScanScreen(
                 if (state.isScanning) {
                     BouncyPillButton(
                         onClick = onCancelScan,
-                        containerColor = MaterialTheme.colorScheme.error,
-                        contentColor = MaterialTheme.colorScheme.onError,
+                        containerColor = colors.error,
+                        contentColor = colors.onError,
                         modifier = Modifier.weight(1f)
                     ) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(18.dp),
                             strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onError
+                            color = colors.onError
                         )
                         Spacer(Modifier.width(10.dp))
                         Text(state.scanStatusMessage ?: "Scanning… Tap to cancel")
                     }
-                } else {
+                } else if (state.scannedPages.isEmpty()) {
                     BouncyPillButton(
                         onClick = { onStartScan(false) },
                         enabled = state.activePrinter?.supportsScan == true,
@@ -125,22 +143,40 @@ fun ScanScreen(
                     ) {
                         Icon(AppIcons.DocumentScanner, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text(if (state.scannedPages.isEmpty()) "Start Scan" else "New Scan", fontWeight = FontWeight.Bold)
+                        Text("Start Scan", fontWeight = FontWeight.Bold)
                     }
-                    if (state.scannedPages.isNotEmpty()) {
-                        BouncyTonalPillButton(
-                            onClick = { onStartScan(true) },
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
-                        ) {
-                            Icon(AppIcons.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Add")
-                        }
+                } else {
+                    // Equal access to Save when pages are present, plus Add & New Scan
+                    BouncyPillButton(
+                        onClick = {
+                            exportModeIsShare = false
+                            showExportSheet = true
+                        },
+                        enabled = !state.isSavingScan,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(AppIcons.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (state.isSavingScan) "Saving…" else "Save", fontWeight = FontWeight.Bold)
+                    }
+                    BouncyTonalPillButton(
+                        onClick = { onStartScan(true) },
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
+                    ) {
+                        Icon(AppIcons.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Add")
+                    }
+                    BouncyOutlinedPillButton(
+                        onClick = { onStartScan(false) },
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
+                    ) {
+                        Text("New")
                     }
                 }
             }
         },
-        containerColor = MaterialTheme.colorScheme.background
+        containerColor = colors.background
     ) { padding ->
         Column(
             modifier = Modifier
@@ -150,107 +186,72 @@ fun ScanScreen(
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Scan settings card
-            Surface(
-                shape = RoundedCornerShape(26.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-            ) {
-                Column(
-                    modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Scanner Settings", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                        if (state.isLoadingScannerCaps) {
-                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                        }
-                    }
-
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("Source", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FilterChip(
-                                selected = options.source == ScanSource.PLATEN,
-                                onClick = { onUpdateOptions { it.copy(source = ScanSource.PLATEN) } },
-                                shape = CircleShape,
-                                label = { Text("Flatbed Glass") },
-                                leadingIcon = { Icon(AppIcons.CropSquare, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                                enabled = caps == null || caps.supportsPlaten
-                            )
-                            FilterChip(
-                                selected = options.source == ScanSource.ADF,
-                                onClick = { onUpdateOptions { it.copy(source = ScanSource.ADF) } },
-                                shape = CircleShape,
-                                label = { Text("ADF Feeder") },
-                                leadingIcon = { Icon(AppIcons.Layers, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                                enabled = caps == null || caps.supportsAdf
-                            )
-                        }
-                    }
-
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("Color Mode", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            availableColors.forEach { mode ->
-                                FilterChip(
-                                    selected = options.colorMode == mode,
-                                    onClick = { onUpdateOptions { it.copy(colorMode = mode) } },
-                                    shape = CircleShape,
-                                    label = { Text(mode.displayName) }
-                                )
-                            }
-                        }
-                    }
-
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("Resolution (DPI)", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            availableRes.take(5).forEach { dpi ->
-                                FilterChip(
-                                    selected = options.resolutionDpi == dpi,
-                                    onClick = { onUpdateOptions { it.copy(resolutionDpi = dpi) } },
-                                    shape = CircleShape,
-                                    label = { Text("$dpi") }
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
             state.scanError?.let { err ->
                 Surface(
                     shape = RoundedCornerShape(20.dp),
-                    color = MaterialTheme.colorScheme.errorContainer
+                    color = colors.errorContainer,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(
-                        err,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onErrorContainer,
-                        modifier = Modifier.padding(14.dp)
-                    )
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(AppIcons.ErrorOutline, contentDescription = null, tint = colors.onErrorContainer)
+                        Text(
+                            err,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onErrorContainer,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = onLoadCapabilities) {
+                            Text("Retry", color = colors.onErrorContainer, fontWeight = FontWeight.Bold)
+                        }
+                    }
                 }
             }
 
-            if (!state.isScanning && state.scanStatusMessage != null && state.scanError == null) {
+            // Saved confirmation card with Open action
+            state.lastSavedScan?.let { saved ->
                 Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerLow
+                    shape = RoundedCornerShape(20.dp),
+                    color = colors.tertiaryContainer,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(
-                        state.scanStatusMessage,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
-                    )
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(AppIcons.CheckCircle, contentDescription = null, tint = colors.onTertiaryContainer)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "Saved ${pluralize(saved.count, "file")}",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = colors.onTertiaryContainer,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                saved.locationLabel,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.onTertiaryContainer.copy(alpha = 0.85f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (saved.primaryUri != null) {
+                            BouncyTonalPillButton(
+                                onClick = onOpenSavedScan,
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                            ) {
+                                Text("Open")
+                            }
+                        }
+                    }
                 }
             }
 
+            // Scanned Result Section (shown ABOVE settings once pages exist so Save/Share/Print are immediately visible)
             AnimatedVisibility(
                 visible = state.scannedPages.isNotEmpty(),
                 enter = fadeIn() + expandVertically(animationSpec = ExpressiveMotion.bouncySpring()),
@@ -267,12 +268,12 @@ fun ScanScreen(
                             DocumentPaperFrame(
                                 bitmap = activeBitmap,
                                 contentDescription = "Scanned page ${activeIdx + 1}",
-                                maxHeight = 270.dp,
+                                maxHeight = 260.dp,
                                 stagePadding = 10.dp
                             ) {
                                 Surface(
                                     shape = CircleShape,
-                                    color = Color(0xCC0F172A),
+                                    color = colors.scrim.copy(alpha = 0.72f),
                                     modifier = Modifier
                                         .align(Alignment.TopStart)
                                         .padding(10.dp)
@@ -292,7 +293,7 @@ fun ScanScreen(
                                 ) {
                                     Surface(
                                         shape = CircleShape,
-                                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                                        color = colors.surface.copy(alpha = 0.92f),
                                         shadowElevation = 2.dp
                                     ) {
                                         IconButton(
@@ -304,7 +305,7 @@ fun ScanScreen(
                                     }
                                     Surface(
                                         shape = CircleShape,
-                                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                                        color = colors.surface.copy(alpha = 0.92f),
                                         shadowElevation = 2.dp
                                     ) {
                                         IconButton(
@@ -314,7 +315,7 @@ fun ScanScreen(
                                             Icon(
                                                 AppIcons.DeleteOutline,
                                                 contentDescription = "Remove page",
-                                                tint = MaterialTheme.colorScheme.error,
+                                                tint = colors.error,
                                                 modifier = Modifier.size(18.dp)
                                             )
                                         }
@@ -340,68 +341,304 @@ fun ScanScreen(
                         }
                     }
 
-                    // Export & Edit Card
+                    // Equal Save / Share / Print action row right below the preview
                     Surface(
-                        shape = RoundedCornerShape(26.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                        shape = RoundedCornerShape(24.dp),
+                        color = colors.surface,
+                        border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.6f))
                     ) {
                         Column(
-                            modifier = Modifier.padding(16.dp),
+                            modifier = Modifier.padding(14.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            BouncyTonalPillButton(
-                                onClick = onEditScans,
+                            Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                                contentColor = MaterialTheme.colorScheme.onTertiaryContainer
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Icon(AppIcons.AutoFixHigh, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text("Edit, Cleanup & Layout (Crop / B&W / ID Card)")
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 BouncyPillButton(
-                                    onClick = onSavePdf,
-                                    modifier = Modifier.weight(1f)
+                                    onClick = {
+                                        exportModeIsShare = false
+                                        showExportSheet = true
+                                    },
+                                    enabled = !state.isSavingScan,
+                                    modifier = Modifier.weight(1f),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 11.dp)
                                 ) {
-                                    Icon(AppIcons.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Save PDF")
+                                    Icon(AppIcons.Download, contentDescription = null, modifier = Modifier.size(17.dp))
+                                    Spacer(Modifier.width(5.dp))
+                                    Text("Save", maxLines = 1)
                                 }
-                                BouncyOutlinedPillButton(
-                                    onClick = onSaveImages,
-                                    modifier = Modifier.weight(1f)
+                                BouncyTonalPillButton(
+                                    onClick = {
+                                        exportModeIsShare = true
+                                        showExportSheet = true
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 11.dp)
                                 ) {
-                                    Icon(AppIcons.Image, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Save JPG")
-                                }
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                BouncyOutlinedPillButton(
-                                    onClick = onSharePdf,
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Icon(AppIcons.Share, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Share PDF")
+                                    Icon(AppIcons.Share, contentDescription = null, modifier = Modifier.size(17.dp))
+                                    Spacer(Modifier.width(5.dp))
+                                    Text("Share", maxLines = 1)
                                 }
                                 BouncyTonalPillButton(
                                     onClick = onPrintScans,
-                                    modifier = Modifier.weight(1f)
+                                    modifier = Modifier.weight(1f),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 11.dp)
                                 ) {
-                                    Icon(AppIcons.Print, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Print Copy")
+                                    Icon(AppIcons.Print, contentDescription = null, modifier = Modifier.size(17.dp))
+                                    Spacer(Modifier.width(5.dp))
+                                    Text("Print", maxLines = 1)
                                 }
+                            }
+
+                            BouncyOutlinedPillButton(
+                                onClick = onEditScans,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(AppIcons.AutoFixHigh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Edit, Cleanup & Layout")
                             }
                         }
                     }
                 }
             }
 
-            Spacer(Modifier.height(24.dp))
+            if (!state.isScanning && state.scanStatusMessage != null && state.scanError == null) {
+                Surface(
+                    shape = CircleShape,
+                    color = colors.surfaceContainerLow
+                ) {
+                    Text(
+                        state.scanStatusMessage,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                    )
+                }
+            }
+
+            // Scan settings card
+            Surface(
+                shape = RoundedCornerShape(26.dp),
+                color = colors.surface,
+                border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.6f))
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Scanner Settings", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        if (state.isLoadingScannerCaps) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        }
+                    }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Source", style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(
+                                selected = options.source == ScanSource.PLATEN,
+                                onClick = { onUpdateOptions { it.copy(source = ScanSource.PLATEN) } },
+                                shape = CircleShape,
+                                label = { Text("Flatbed Glass") },
+                                leadingIcon = { Icon(AppIcons.CropSquare, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                enabled = caps == null || caps.supportsPlaten
+                            )
+                            FilterChip(
+                                selected = options.source == ScanSource.ADF,
+                                onClick = { onUpdateOptions { it.copy(source = ScanSource.ADF) } },
+                                shape = CircleShape,
+                                label = { Text("ADF Feeder") },
+                                leadingIcon = { Icon(AppIcons.Layers, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                enabled = caps == null || caps.supportsAdf
+                            )
+                        }
+                    }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Color Mode", style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            availableColors.forEach { mode ->
+                                FilterChip(
+                                    selected = options.colorMode == mode,
+                                    onClick = { onUpdateOptions { it.copy(colorMode = mode) } },
+                                    shape = CircleShape,
+                                    label = { Text(mode.displayName) }
+                                )
+                            }
+                        }
+                    }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Resolution (DPI)", style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            availableRes.take(5).forEach { dpi ->
+                                FilterChip(
+                                    selected = options.resolutionDpi == dpi,
+                                    onClick = { onUpdateOptions { it.copy(resolutionDpi = dpi) } },
+                                    shape = CircleShape,
+                                    label = { Text("$dpi") }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(44.dp))
+        }
+    }
+
+    if (showExportSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showExportSheet = false },
+            containerColor = colors.surfaceContainerLow
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Text(
+                    if (exportModeIsShare) "Share Scan" else "Save Scan",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
+                )
+
+                // Format selector: PDF, JPEG, PNG (WebP deferred)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Format", style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
+                    SegmentedControl(
+                        items = ScanOutputFormat.entries,
+                        selected = exportFormat,
+                        label = { it.displayName },
+                        onSelect = { exportFormat = it }
+                    )
+                }
+
+                OutlinedTextField(
+                    value = exportFileName,
+                    onValueChange = { exportFileName = it },
+                    label = { Text("File name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp)
+                )
+
+                if (!exportModeIsShare) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = colors.surface,
+                        border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.6f))
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Folder", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                                Text(
+                                    state.scanFolderLabel,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                if (state.scanFolderTreeUri != null) {
+                                    TextButton(onClick = onResetSaveFolder) { Text("Default") }
+                                }
+                                TextButton(onClick = onPickSaveFolder) { Text("Choose") }
+                            }
+                        }
+                    }
+                }
+
+                if (exportFormat == ScanOutputFormat.JPEG) {
+                    Column {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("JPEG Quality", style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
+                            Text(
+                                "$exportJpegQuality%",
+                                style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                                fontWeight = FontWeight.Bold,
+                                color = colors.primary
+                            )
+                        }
+                        Slider(
+                            value = exportJpegQuality.toFloat(),
+                            onValueChange = { exportJpegQuality = it.roundToInt() },
+                            valueRange = 50f..100f
+                        )
+                    }
+                }
+
+                if (exportFormat == ScanOutputFormat.PDF) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Page size", style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
+                        SegmentedControl(
+                            items = ScanPdfPageMode.entries,
+                            selected = exportPageMode,
+                            label = { it.displayName },
+                            onSelect = { exportPageMode = it }
+                        )
+                    }
+                    if (!exportModeIsShare && state.scannedPages.size > 1) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Combine into one PDF", style = MaterialTheme.typography.bodyMedium)
+                            Switch(checked = exportCombinePdf, onCheckedChange = { exportCombinePdf = it })
+                        }
+                    }
+                }
+
+                BouncyPillButton(
+                    onClick = {
+                        val opts = ScanSaveOptions(
+                            format = exportFormat,
+                            fileName = exportFileName,
+                            folderTreeUri = state.scanFolderTreeUri,
+                            folderLabel = state.scanFolderLabel,
+                            jpegQuality = exportJpegQuality,
+                            pdfPageMode = exportPageMode,
+                            combinePdf = exportCombinePdf
+                        )
+                        showExportSheet = false
+                        if (exportModeIsShare) onShareScans(opts) else onSaveScans(opts)
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(
+                        if (exportModeIsShare) AppIcons.Share else AppIcons.Download,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        if (exportModeIsShare) "Share ${exportFormat.displayName}"
+                        else "Save ${exportFormat.displayName}",
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
         }
     }
 }

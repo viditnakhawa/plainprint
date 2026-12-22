@@ -26,6 +26,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -145,6 +146,14 @@ private fun PlainPrintApp(viewModel: MainViewModel) {
         }
     }
 
+    val folderPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri ->
+        if (treeUri != null) {
+            viewModel.setScanFolder(treeUri)
+        }
+    }
+
     LaunchedEffect(Unit) {
         viewModel.openPrintEvents.collect {
             navController.navigate(Routes.PRINT) {
@@ -157,6 +166,57 @@ private fun PlainPrintApp(viewModel: MainViewModel) {
         val msg = state.snackbarMessage ?: return@LaunchedEffect
         snackbarHostState.showSnackbar(msg)
         viewModel.consumeSnackbar()
+    }
+
+    state.pendingCertApproval?.let { cert ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { viewModel.dismissPendingCertificate() },
+            title = {
+                androidx.compose.material3.Text(
+                    if (cert.isFingerprintChanged) "Certificate Changed" else "Trust Printer Certificate?"
+                )
+            },
+            text = {
+                androidx.compose.foundation.layout.Column(
+                    verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)
+                ) {
+                    androidx.compose.material3.Text(
+                        if (cert.isFingerprintChanged) {
+                            "${cert.host} presented a DIFFERENT self-signed certificate than the one you previously approved. Only continue if you reset or updated the printer."
+                        } else {
+                            "${cert.host}:${cert.port} uses a self-signed certificate on your local network. PlainPrint will pin this fingerprint only for this printer."
+                        }
+                    )
+                    androidx.compose.material3.Text(
+                        "SHA-256: ${cert.sha256Fingerprint}",
+                        style = androidx.compose.material3.MaterialTheme.typography.labelSmall
+                    )
+                    if (!cert.previousFingerprint.isNullOrBlank()) {
+                        androidx.compose.material3.Text(
+                            "Previous: ${cert.previousFingerprint}",
+                            style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
+                            color = androidx.compose.material3.MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(
+                    onClick = { viewModel.approvePendingCertificate() }
+                ) {
+                    androidx.compose.material3.Text(
+                        if (cert.isFingerprintChanged) "Trust New" else "Trust Printer"
+                    )
+                }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(
+                    onClick = { viewModel.dismissPendingCertificate() }
+                ) {
+                    androidx.compose.material3.Text("Cancel")
+                }
+            }
+        )
     }
 
     Scaffold(
@@ -243,7 +303,6 @@ private fun PlainPrintApp(viewModel: MainViewModel) {
                             pendingCameraUri = uri
                             cameraLauncher.launch(uri)
                         },
-                        onClearDocument = { viewModel.clearPrintDocument() },
                         onEditDocument = {
                             viewModel.openEditorFromPrintDocument {
                                 navController.navigate(Routes.EDITOR) {
@@ -252,6 +311,7 @@ private fun PlainPrintApp(viewModel: MainViewModel) {
                             }
                         },
                         onUpdateOptions = { viewModel.updatePrintOptions(it) },
+                        onRefreshPrinter = { viewModel.refreshActivePrinterStatus() },
                         onPrint = { viewModel.submitPrintJob() },
                         onCancelJob = { viewModel.cancelActivePrintJob() }
                     )
@@ -268,9 +328,11 @@ private fun PlainPrintApp(viewModel: MainViewModel) {
                         onRotatePage = { viewModel.rotateScannedPage(it) },
                         onRemovePage = { viewModel.removeScannedPage(it) },
                         onClearPages = { viewModel.clearScannedPages() },
-                        onSavePdf = { viewModel.saveScansAsPdf() },
-                        onSaveImages = { viewModel.saveScansAsImages() },
-                        onSharePdf = { viewModel.shareScansAsPdf() },
+                        onPickSaveFolder = { folderPicker.launch(null) },
+                        onResetSaveFolder = { viewModel.setScanFolder(null) },
+                        onSaveScans = { viewModel.saveScans(it) },
+                        onShareScans = { viewModel.shareScans(it) },
+                        onOpenSavedScan = { viewModel.openLastSavedScan() },
                         onPrintScans = {
                             viewModel.printScannedPages {
                                 navController.navigate(Routes.PRINT) {

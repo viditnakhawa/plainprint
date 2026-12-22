@@ -110,6 +110,12 @@ object EsclXmlParser {
     }
 
     private fun parseXml(xml: String): Document {
+        // Reject DOCTYPE / ENTITY declarations explicitly so security holds even on
+        // Android DOM implementations that do not support Xerces disallow-doctype-decl.
+        val lower = xml.lowercase()
+        if (lower.contains("<!doctype") || lower.contains("<!entity")) {
+            throw IllegalArgumentException("Scanner XML contains disallowed DTD or entity declaration.")
+        }
         val factory = DocumentBuilderFactory.newInstance().apply {
             isNamespaceAware = true
             runCatching { isXIncludeAware = false }

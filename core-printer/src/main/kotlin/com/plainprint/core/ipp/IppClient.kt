@@ -20,10 +20,14 @@ class IppException(message: String, val statusCode: Int? = null, cause: Throwabl
  */
 class IppClient(
     private val httpClient: OkHttpClient = LanHttpClientFactory.create(),
-    private val requestingUserName: String = "PlainPrint"
+    private val requestingUserName: String = "PlainPrint",
+    private val clientForPrinter: ((printerId: String, host: String, port: Int) -> OkHttpClient)? = null
 ) {
     private val requestIdCounter = AtomicInteger(1)
     private val ippMediaType = "application/ipp".toMediaType()
+
+    private fun clientFor(printer: DiscoveredPrinter): OkHttpClient =
+        clientForPrinter?.invoke(printer.id, printer.ipAddress, printer.ippPort) ?: httpClient
 
     suspend fun getPrinterStatus(printer: DiscoveredPrinter): Result<PrinterStatus> =
         withContext(Dispatchers.IO) {
@@ -52,12 +56,19 @@ class IppClient(
                             "color-supported",
                             "print-quality-supported",
                             "document-format-supported",
-                            "operations-supported"
+                            "operations-supported",
+                            "pwg-raster-document-type-supported",
+                            "pwg-raster-document-resolution-supported",
+                            "pwg-raster-document-sheet-back",
+                            "media-top-margin-supported",
+                            "media-bottom-margin-supported",
+                            "media-left-margin-supported",
+                            "media-right-margin-supported"
                         )
                     )
                 }
 
-                val response = execute(printer.ippHttpUrl, requestMsg)
+                val response = execute(printer.ippHttpUrl, requestMsg, clientFor(printer))
                 if (!response.isSuccess) {
                     throw IppException(
                         ErrorTranslator.ippStatusToMessage(response.statusCode),
@@ -79,7 +90,7 @@ class IppClient(
                 options = options,
                 documentBytes = null
             )
-            val response = execute(printer.ippHttpUrl, msg)
+            val response = execute(printer.ippHttpUrl, msg, clientFor(printer))
             if (!response.isSuccess) {
                 throw IppException(
                     ErrorTranslator.ippStatusToMessage(response.statusCode),
@@ -101,7 +112,7 @@ class IppClient(
                 options = options,
                 documentBytes = documentBytes
             )
-            val response = execute(printer.ippHttpUrl, msg)
+            val response = execute(printer.ippHttpUrl, msg, clientFor(printer))
             if (!response.isSuccess) {
                 throw IppException(
                     ErrorTranslator.ippStatusToMessage(response.statusCode),
@@ -153,7 +164,7 @@ class IppClient(
                     listOf("job-id", "job-uri", "job-state", "job-state-reasons", "job-impressions-completed")
                 )
             }
-            val response = execute(printer.ippHttpUrl, msg)
+            val response = execute(printer.ippHttpUrl, msg, clientFor(printer))
             if (!response.isSuccess) {
                 throw IppException(
                     ErrorTranslator.ippStatusToMessage(response.statusCode),
@@ -198,7 +209,7 @@ class IppClient(
                 }
                 addOpString("requesting-user-name", IppTag.NAME_WITHOUT_LANGUAGE, requestingUserName)
             }
-            val response = execute(printer.ippHttpUrl, msg)
+            val response = execute(printer.ippHttpUrl, msg, clientFor(printer))
             if (!response.isSuccess) {
                 throw IppException(
                     ErrorTranslator.ippStatusToMessage(response.statusCode),
@@ -279,7 +290,7 @@ class IppClient(
         )
     }
 
-    private fun execute(url: String, message: IppMessage): IppMessage {
+    private fun execute(url: String, message: IppMessage, client: OkHttpClient = httpClient): IppMessage {
         val bodyBytes = IppCodec.encode(message)
         val request = Request.Builder()
             .url(url)
@@ -287,7 +298,7 @@ class IppClient(
             .header("Accept", "application/ipp")
             .build()
 
-        httpClient.newCall(request).execute().use { response ->
+        client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) {
                 throw IppException("HTTP ${response.code}: ${response.message}", response.code)
             }
@@ -362,8 +373,57 @@ class IppClient(
             }.ifEmpty { listOf(PrintQuality.NORMAL) }
 
             val formats = attrs["document-format-supported"]?.allStrings
-                ?.ifEmpty { listOf("application/pdf", "image/jpeg") }
-                ?: listOf("application/pdf", "image/jpeg")
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() }
+                ?.distinct()
+                ?: emptyList()
+
+            val pwgTypes = attrs["pwg-raster-document-type-supported"]?.allStrings
+                ?.map { it.trim().lowercase() }
+                ?.filter { it.isNotEmpty() }
+                ?.distinct()
+                ?: emptyList()
+
+            val pwgResDpi = attrs["pwg-raster-document-resolution-supported"]?.values
+                ?.mapNotNull { v ->
+                    when (v) {
+                        is IppValue.ResolutionVal -> {
+                            // IPP units: 3 = dots/inch, 4 = dots/cm
+                            when (v.units.toInt()) {
+                                3 -> v.crossFeed
+                                4 -> (v.crossFeed * 2.54).toInt()
+                                else -> v.crossFeed
+                            }
+                        }
+                        else -> null
+                    }
+                }
+                ?.filter { it in 72..1200 }
+                ?.distinct()
+                ?.sorted()
+                ?: emptyList()
+
+            val pwgSheetBack = attrs["pwg-raster-document-sheet-back"]?.firstString
+                ?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+
+            // IPP media-*-margin-supported values are in hundredths of a millimeter (100 = 1 mm).
+            // Use the smallest non-negative margin reported per edge (or null if omitted).
+            fun minMarginMm(attrName: String): Float? {
+                val vals = attrs[attrName]?.allInts?.filter { it >= 0 } ?: return null
+                return vals.minOrNull()?.let { it / 100f }
+            }
+            val topM = minMarginMm("media-top-margin-supported")
+            val botM = minMarginMm("media-bottom-margin-supported")
+            val leftM = minMarginMm("media-left-margin-supported")
+            val rightM = minMarginMm("media-right-margin-supported")
+            val unprintable = if (topM != null || botM != null || leftM != null || rightM != null) {
+                UnprintableMarginsMm(
+                    topMm = topM ?: 0f,
+                    bottomMm = botM ?: 0f,
+                    leftMm = leftM ?: 0f,
+                    rightMm = rightM ?: 0f
+                )
+            } else null
 
             val ops = attrs["operations-supported"]?.allInts ?: emptyList()
             val supportsCancel = ops.isEmpty() || ops.contains(IppOperation.CANCEL_JOB.toInt())
@@ -385,7 +445,11 @@ class IppClient(
                     supportedSides = supportedSides,
                     supportedQualities = supportedQualities,
                     supportedFormats = formats,
-                    supportsCancelJob = supportsCancel
+                    supportsCancelJob = supportsCancel,
+                    pwgResolutionsDpi = pwgResDpi,
+                    pwgColorTypes = pwgTypes,
+                    pwgSheetBack = pwgSheetBack,
+                    unprintableMarginsMm = unprintable
                 )
             )
         }

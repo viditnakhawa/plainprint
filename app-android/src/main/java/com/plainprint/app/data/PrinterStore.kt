@@ -36,6 +36,7 @@ class PrinterStore(private val context: Context) {
         val ACTIVE_PRINTER_ID = stringPreferencesKey("active_printer_id")
         val RECENT_ITEMS = stringPreferencesKey("recent_items_json")
         val SAVED_SIGNATURE = stringPreferencesKey("saved_signature_json")
+        val APPROVED_CERTS = stringPreferencesKey("approved_cert_fingerprints_json")
     }
 
     val savedPrinters: Flow<List<DiscoveredPrinter>> = context.plainPrintDataStore.data.map { prefs ->
@@ -52,6 +53,26 @@ class PrinterStore(private val context: Context) {
 
     val savedSignature: Flow<List<List<NormPoint>>> = context.plainPrintDataStore.data.map { prefs ->
         decodeSignature(prefs[Keys.SAVED_SIGNATURE].orEmpty())
+    }
+
+    val approvedCertFingerprints: Flow<Map<String, String>> = context.plainPrintDataStore.data.map { prefs ->
+        decodeCertMap(prefs[Keys.APPROVED_CERTS].orEmpty())
+    }
+
+    suspend fun approveCertFingerprint(printerId: String, sha256Fingerprint: String) {
+        context.plainPrintDataStore.edit { prefs ->
+            val current = decodeCertMap(prefs[Keys.APPROVED_CERTS].orEmpty()).toMutableMap()
+            current[printerId] = sha256Fingerprint.trim().uppercase()
+            prefs[Keys.APPROVED_CERTS] = encodeCertMap(current)
+        }
+    }
+
+    suspend fun clearCertFingerprint(printerId: String) {
+        context.plainPrintDataStore.edit { prefs ->
+            val current = decodeCertMap(prefs[Keys.APPROVED_CERTS].orEmpty()).toMutableMap()
+            current.remove(printerId)
+            prefs[Keys.APPROVED_CERTS] = encodeCertMap(current)
+        }
     }
 
     suspend fun savePrinter(printer: DiscoveredPrinter, setAsActive: Boolean = true) {
@@ -81,6 +102,9 @@ class PrinterStore(private val context: Context) {
             val updated = decodePrinters(prefs[Keys.SAVED_PRINTERS].orEmpty())
                 .filterNot { it.id == printerId }
             prefs[Keys.SAVED_PRINTERS] = encodePrinters(updated)
+            val certs = decodeCertMap(prefs[Keys.APPROVED_CERTS].orEmpty()).toMutableMap()
+            certs.remove(printerId)
+            prefs[Keys.APPROVED_CERTS] = encodeCertMap(certs)
             if (prefs[Keys.ACTIVE_PRINTER_ID] == printerId) {
                 if (updated.isNotEmpty()) {
                     prefs[Keys.ACTIVE_PRINTER_ID] = updated.first().id
@@ -223,5 +247,26 @@ class PrinterStore(private val context: Context) {
                 }
             }
         }.getOrDefault(emptyList())
+    }
+
+    private fun encodeCertMap(map: Map<String, String>): String {
+        val obj = JSONObject()
+        map.forEach { (k, v) -> obj.put(k, v) }
+        return obj.toString()
+    }
+
+    private fun decodeCertMap(raw: String): Map<String, String> {
+        if (raw.isBlank()) return emptyMap()
+        return runCatching {
+            val obj = JSONObject(raw)
+            val result = mutableMapOf<String, String>()
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                val value = obj.optString(key)
+                if (value.isNotBlank()) result[key] = value
+            }
+            result
+        }.getOrDefault(emptyMap())
     }
 }
