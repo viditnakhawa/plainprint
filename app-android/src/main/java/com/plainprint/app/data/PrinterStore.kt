@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.plainprint.core.model.DiscoveredPrinter
+import com.plainprint.core.model.NormPoint
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import org.json.JSONArray
@@ -34,6 +35,7 @@ class PrinterStore(private val context: Context) {
         val SAVED_PRINTERS = stringPreferencesKey("saved_printers_json")
         val ACTIVE_PRINTER_ID = stringPreferencesKey("active_printer_id")
         val RECENT_ITEMS = stringPreferencesKey("recent_items_json")
+        val SAVED_SIGNATURE = stringPreferencesKey("saved_signature_json")
     }
 
     val savedPrinters: Flow<List<DiscoveredPrinter>> = context.plainPrintDataStore.data.map { prefs ->
@@ -46,6 +48,10 @@ class PrinterStore(private val context: Context) {
 
     val recentItems: Flow<List<RecentActivityItem>> = context.plainPrintDataStore.data.map { prefs ->
         decodeRecentItems(prefs[Keys.RECENT_ITEMS].orEmpty())
+    }
+
+    val savedSignature: Flow<List<List<NormPoint>>> = context.plainPrintDataStore.data.map { prefs ->
+        decodeSignature(prefs[Keys.SAVED_SIGNATURE].orEmpty())
     }
 
     suspend fun savePrinter(printer: DiscoveredPrinter, setAsActive: Boolean = true) {
@@ -97,6 +103,18 @@ class PrinterStore(private val context: Context) {
     suspend fun clearRecentItems() {
         context.plainPrintDataStore.edit { prefs ->
             prefs.remove(Keys.RECENT_ITEMS)
+        }
+    }
+
+    suspend fun saveSignature(strokes: List<List<NormPoint>>) {
+        context.plainPrintDataStore.edit { prefs ->
+            prefs[Keys.SAVED_SIGNATURE] = encodeSignature(strokes)
+        }
+    }
+
+    suspend fun clearSignature() {
+        context.plainPrintDataStore.edit { prefs ->
+            prefs.remove(Keys.SAVED_SIGNATURE)
         }
     }
 
@@ -177,6 +195,32 @@ class PrinterStore(private val context: Context) {
                     timestampMs = obj.optLong("timestampMs", 0L),
                     localUri = obj.optString("localUri").takeIf { it.isNotBlank() && it != "null" }
                 )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun encodeSignature(strokes: List<List<NormPoint>>): String {
+        val arr = JSONArray()
+        strokes.forEach { stroke ->
+            val sArr = JSONArray()
+            stroke.forEach { pt ->
+                sArr.put(JSONArray().put(pt.x.toDouble()).put(pt.y.toDouble()))
+            }
+            arr.put(sArr)
+        }
+        return arr.toString()
+    }
+
+    private fun decodeSignature(raw: String): List<List<NormPoint>> {
+        if (raw.isBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).map { i ->
+                val sArr = arr.getJSONArray(i)
+                (0 until sArr.length()).map { j ->
+                    val pt = sArr.getJSONArray(j)
+                    NormPoint(pt.getDouble(0).toFloat(), pt.getDouble(1).toFloat())
+                }
             }
         }.getOrDefault(emptyList())
     }

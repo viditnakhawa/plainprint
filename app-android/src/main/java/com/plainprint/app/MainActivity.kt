@@ -22,6 +22,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import com.plainprint.app.ui.screens.EditorScreen
 import com.plainprint.app.ui.screens.HomeScreen
 import com.plainprint.app.ui.screens.PrintScreen
 import com.plainprint.app.ui.screens.PrinterSetupScreen
@@ -34,6 +35,7 @@ private object Routes {
     const val PRINTERS = "printers"
     const val PRINT = "print"
     const val SCAN = "scan"
+    const val EDITOR = "editor"
 }
 
 class MainActivity : ComponentActivity() {
@@ -106,12 +108,18 @@ private fun PlainPrintApp(viewModel: MainViewModel) {
 
     var pendingCameraFile by remember { mutableStateOf<File?>(null) }
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+    var pickerTargetIsEditor by remember { mutableStateOf(false) }
 
     val filePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments()
     ) { uris ->
         if (uris.isNotEmpty()) {
-            viewModel.importDocuments(uris)
+            if (pickerTargetIsEditor) {
+                val append = state.editorPages.isNotEmpty()
+                viewModel.openEditorFromUris(uris, append = append)
+            } else {
+                viewModel.importDocuments(uris)
+            }
         }
     }
 
@@ -120,7 +128,12 @@ private fun PlainPrintApp(viewModel: MainViewModel) {
     ) { success ->
         val uri = pendingCameraUri
         if (success && uri != null) {
-            viewModel.importDocuments(listOf(uri))
+            if (pickerTargetIsEditor) {
+                val append = state.editorPages.isNotEmpty()
+                viewModel.openEditorFromUris(listOf(uri), append = append)
+            } else {
+                viewModel.importDocuments(listOf(uri))
+            }
         }
     }
 
@@ -157,6 +170,7 @@ private fun PlainPrintApp(viewModel: MainViewModel) {
                         onRefreshStatus = { viewModel.refreshActivePrinterStatus() },
                         onOpenPrint = { navController.navigate(Routes.PRINT) },
                         onOpenScan = { navController.navigate(Routes.SCAN) },
+                        onOpenEditor = { navController.navigate(Routes.EDITOR) },
                         onOpenRecent = { item ->
                             item.localUri?.let { rawUri ->
                                 runCatching { Uri.parse(rawUri) }.getOrNull()?.let { uri ->
@@ -186,15 +200,24 @@ private fun PlainPrintApp(viewModel: MainViewModel) {
                         state = state,
                         onBack = { navController.popBackStack() },
                         onPickFiles = {
+                            pickerTargetIsEditor = false
                             filePicker.launch(arrayOf("application/pdf", "image/*"))
                         },
                         onTakePhoto = {
+                            pickerTargetIsEditor = false
                             val (file, uri) = viewModel.documents.createCameraCaptureUri()
                             pendingCameraFile = file
                             pendingCameraUri = uri
                             cameraLauncher.launch(uri)
                         },
                         onClearDocument = { viewModel.clearPrintDocument() },
+                        onEditDocument = {
+                            viewModel.openEditorFromPrintDocument {
+                                navController.navigate(Routes.EDITOR) {
+                                    launchSingleTop = true
+                                }
+                            }
+                        },
                         onUpdateOptions = { viewModel.updatePrintOptions(it) },
                         onPrint = { viewModel.submitPrintJob() },
                         onCancelJob = { viewModel.cancelActivePrintJob() }
@@ -217,6 +240,63 @@ private fun PlainPrintApp(viewModel: MainViewModel) {
                         onSharePdf = { viewModel.shareScansAsPdf() },
                         onPrintScans = {
                             viewModel.printScannedPages {
+                                navController.navigate(Routes.PRINT) {
+                                    launchSingleTop = true
+                                }
+                            }
+                        },
+                        onEditScans = {
+                            viewModel.openEditorFromScannedPages {
+                                navController.navigate(Routes.EDITOR) {
+                                    launchSingleTop = true
+                                }
+                            }
+                        }
+                    )
+                }
+
+                composable(Routes.EDITOR) {
+                    EditorScreen(
+                        state = state,
+                        editorEngine = viewModel.editorEngine,
+                        onBack = { navController.popBackStack() },
+                        onAddFiles = {
+                            pickerTargetIsEditor = true
+                            filePicker.launch(arrayOf("application/pdf", "image/*"))
+                        },
+                        onTakePhoto = {
+                            pickerTargetIsEditor = true
+                            val (file, uri) = viewModel.documents.createCameraCaptureUri()
+                            pendingCameraFile = file
+                            pendingCameraUri = uri
+                            cameraLauncher.launch(uri)
+                        },
+                        onSelectPage = { viewModel.selectEditorPage(it) },
+                        onMovePage = { from, to -> viewModel.moveEditorPage(from, to) },
+                        onDuplicatePage = { viewModel.duplicateEditorPage(it) },
+                        onDeletePage = { viewModel.deleteEditorPage(it) },
+                        onRotatePage = { viewModel.rotateSelectedEditorPage() },
+                        onUpdateCrop = { viewModel.updateSelectedPageCrop(it) },
+                        onAutoTrim = { viewModel.autoTrimSelectedPage() },
+                        onUpdateFilter = { viewModel.updateSelectedPageFilter(it) },
+                        onApplyFilterAll = { viewModel.applyFilterToAllPages(it) },
+                        onUpdateTone = { b, c -> viewModel.updateSelectedPageTone(b, c) },
+                        onResetPageAdjustments = { viewModel.resetSelectedPageAdjustments() },
+                        onAddRedaction = { viewModel.addRedactionBox(it) },
+                        onAddTextStamp = { viewModel.addTextStamp(it) },
+                        onAddSignature = { strokes, saveDefault ->
+                            viewModel.addSignatureToSelectedPage(strokes, saveDefault)
+                        },
+                        onStampSavedSignature = { viewModel.stampSavedSignature() },
+                        onMoveAnnotation = { id, dx, dy -> viewModel.moveAnnotation(id, dx, dy) },
+                        onDeleteAnnotation = { viewModel.deleteAnnotation(it) },
+                        onUpdateLayout = { viewModel.updateEditorLayout(it) },
+                        onToggleSheetPreview = { viewModel.setEditorSheetPreviewMode(it) },
+                        onSelectSheetIndex = { viewModel.selectEditorSheetIndex(it) },
+                        onSavePdf = { viewModel.exportEditorToDownloadsPdf() },
+                        onSharePdf = { viewModel.shareEditorPdf() },
+                        onPrintPrepared = {
+                            viewModel.applyEditorToPrint {
                                 navController.navigate(Routes.PRINT) {
                                     launchSingleTop = true
                                 }

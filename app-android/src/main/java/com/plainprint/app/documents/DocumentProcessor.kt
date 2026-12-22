@@ -104,6 +104,25 @@ class DocumentProcessor(private val context: Context) {
         }
     }
 
+    suspend fun prepareFromPdfFile(
+        pdfFile: File,
+        displayName: String = pdfFile.name
+    ): Result<PreparedDocument> = withContext(Dispatchers.IO) {
+        runCatching {
+            val pages = countPdfPages(pdfFile).coerceAtLeast(1)
+            val preview = renderPdfFirstPage(pdfFile, maxWidth = 900)
+            PreparedDocument(
+                id = UUID.randomUUID().toString(),
+                displayName = displayName,
+                mimeType = "application/pdf",
+                file = pdfFile,
+                pageCount = pages,
+                sizeBytes = pdfFile.length(),
+                previewBitmap = preview
+            )
+        }
+    }
+
     suspend fun buildPrintablePdfBytes(
         document: PreparedDocument,
         selectedZeroBasedPages: List<Int>,

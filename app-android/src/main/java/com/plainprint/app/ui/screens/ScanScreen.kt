@@ -45,7 +45,8 @@ fun ScanScreen(
     onSavePdf: () -> Unit,
     onSaveImages: () -> Unit,
     onSharePdf: () -> Unit,
-    onPrintScans: () -> Unit
+    onPrintScans: () -> Unit,
+    onEditScans: () -> Unit
 ) {
     LaunchedEffect(state.activePrinter?.esclBaseUrl) {
         if (state.scannerCapabilities == null && state.activePrinter?.supportsScan == true) {
@@ -261,6 +262,15 @@ fun ScanScreen(
                         modifier = Modifier.padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        FilledTonalButton(
+                            onClick = onEditScans,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Icon(Icons.Rounded.AutoFixHigh, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Edit, Cleanup & Layout (Crop / B&W / ID Card)")
+                        }
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             Button(
                                 onClick = onSavePdf,

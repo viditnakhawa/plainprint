@@ -39,6 +39,7 @@ fun HomeScreen(
     onRefreshStatus: () -> Unit,
     onOpenPrint: () -> Unit,
     onOpenScan: () -> Unit,
+    onOpenEditor: () -> Unit,
     onOpenRecent: (RecentActivityItem) -> Unit
 ) {
     Scaffold(
@@ -84,30 +85,71 @@ fun HomeScreen(
             }
 
             item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    PrimaryActionTile(
-                        title = "Print",
-                        subtitle = "PDF, photos, camera",
-                        icon = Icons.Rounded.Print,
-                        enabled = state.activePrinter?.supportsPrint == true,
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                        onClick = onOpenPrint,
-                        modifier = Modifier.weight(1f)
-                    )
-                    PrimaryActionTile(
-                        title = "Scan",
-                        subtitle = "Flatbed & ADF",
-                        icon = Icons.Rounded.DocumentScanner,
-                        enabled = state.activePrinter?.supportsScan == true,
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        onClick = onOpenScan,
-                        modifier = Modifier.weight(1f)
-                    )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        PrimaryActionTile(
+                            title = "Print",
+                            subtitle = "PDF, photos, camera",
+                            icon = Icons.Rounded.Print,
+                            enabled = state.activePrinter?.supportsPrint == true,
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            onClick = onOpenPrint,
+                            modifier = Modifier.weight(1f)
+                        )
+                        PrimaryActionTile(
+                            title = "Scan",
+                            subtitle = "Flatbed & ADF",
+                            icon = Icons.Rounded.DocumentScanner,
+                            enabled = state.activePrinter?.supportsScan == true,
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            onClick = onOpenScan,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable(onClick = onOpenEditor),
+                        color = MaterialTheme.colorScheme.surface,
+                        shape = RoundedCornerShape(16.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.AutoFixHigh,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.secondary
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    "Prepare & Edit Files",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    "Crop, B&W cleanup, merge, ID card 2-on-1, sign",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Icon(
+                                Icons.Rounded.ChevronRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
                 }
             }
 

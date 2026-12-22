@@ -33,6 +33,7 @@ fun PrintScreen(
     onPickFiles: () -> Unit,
     onTakePhoto: () -> Unit,
     onClearDocument: () -> Unit,
+    onEditDocument: () -> Unit,
     onUpdateOptions: ((PrintJobOptions) -> PrintJobOptions) -> Unit,
     onPrint: () -> Unit,
     onCancelJob: () -> Unit
@@ -286,6 +287,11 @@ fun PrintScreen(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
+                            }
+                            TextButton(onClick = onEditDocument) {
+                                Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Edit")
                             }
                             TextButton(onClick = onPickFiles) {
                                 Text("Change")

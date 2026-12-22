@@ -1,6 +1,7 @@
 package com.plainprint.app
 
 import android.app.Application
+import android.graphics.Bitmap
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -10,6 +11,8 @@ import com.plainprint.app.data.RecentItemType
 import com.plainprint.app.discovery.NsdPrinterDiscovery
 import com.plainprint.app.documents.DocumentProcessor
 import com.plainprint.app.documents.PreparedDocument
+import com.plainprint.app.editor.EditablePage
+import com.plainprint.app.editor.EditorEngine
 import com.plainprint.core.escl.EsclClient
 import com.plainprint.core.ipp.IppClient
 import com.plainprint.core.model.*
@@ -59,6 +62,20 @@ data class MainUiState(
     val scanError: String? = null,
     val scanStatusMessage: String? = null,
 
+    // Phase 2: In-App Editor
+    val editorPages: List<EditablePage> = emptyList(),
+    val editorDocTitle: String = "Document",
+    val selectedEditorPageIndex: Int = 0,
+    val editorPagePreview: Bitmap? = null,
+    val editorThumbnails: Map<String, Bitmap> = emptyMap(),
+    val editorLayout: LayoutSettings = LayoutSettings(),
+    val editorShowSheetPreview: Boolean = false,
+    val editorSheetPreviewIndex: Int = 0,
+    val editorSheetPreview: Bitmap? = null,
+    val editorSheetCount: Int = 0,
+    val isEditorBusy: Boolean = false,
+    val savedSignature: List<List<NormPoint>> = emptyList(),
+
     // One-shot feedback banner / snackbar
     val snackbarMessage: String? = null
 )
@@ -71,6 +88,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val esclClient = EsclClient()
     private val endpointProbe = EndpointProbe()
     val documents = DocumentProcessor(application)
+    val editorEngine = EditorEngine(application)
 
     private val _uiState = MutableStateFlow(MainUiState())
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
@@ -78,6 +96,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var discoveryJob: Job? = null
     private var printPollJob: Job? = null
     private var scanJob: Job? = null
+    private var editorPreviewJob: Job? = null
     private var navigateToPrintRequest = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     val openPrintEvents: SharedFlow<Unit> = navigateToPrintRequest.asSharedFlow()
 
@@ -86,17 +105,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             combine(
                 store.savedPrinters,
                 store.activePrinterId,
-                store.recentItems
-            ) { saved, activeId, recent ->
-                Triple(saved, activeId, recent)
-            }.collect { (saved, activeId, recent) ->
+                store.recentItems,
+                store.savedSignature
+            ) { saved, activeId, recent, sig ->
+                Quad(saved, activeId, recent, sig)
+            }.collect { (saved, activeId, recent, sig) ->
                 val resolvedActive = saved.firstOrNull { it.id == activeId } ?: saved.firstOrNull()
                 val previousId = _uiState.value.activePrinter?.id
                 _uiState.update {
                     it.copy(
                         savedPrinters = saved,
                         activePrinter = resolvedActive,
-                        recentItems = recent
+                        recentItems = recent,
+                        savedSignature = sig
                     )
                 }
                 if (resolvedActive != null && resolvedActive.id != previousId) {
@@ -105,6 +126,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
     }
+
+    private data class Quad<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
 
     fun refreshActivePrinterStatus() {
         val printer = _uiState.value.activePrinter ?: return
@@ -615,6 +638,540 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // --- Phase 2: In-App Print-Prep & Scan-Cleanup Editor ---
+
+    fun openEditorFromUris(uris: List<Uri>, append: Boolean = false, onOpened: () -> Unit = {}) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isEditorBusy = true) }
+            editorEngine.importFromUris(uris)
+                .onSuccess { newPages ->
+                    loadIntoEditor(
+                        newPages = newPages,
+                        append = append,
+                        title = if (append) _uiState.value.editorDocTitle else "Prepared_${System.currentTimeMillis() / 1000}"
+                    )
+                    onOpened()
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isEditorBusy = false,
+                            snackbarMessage = err.message ?: "Failed to load pages into editor"
+                        )
+                    }
+                }
+        }
+    }
+
+    fun openEditorFromPrintDocument(onOpened: () -> Unit) {
+        val doc = _uiState.value.printDocument ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isEditorBusy = true) }
+            editorEngine.importFromFile(doc.file, doc.isPdf)
+                .onSuccess { pages ->
+                    loadIntoEditor(
+                        newPages = pages,
+                        append = false,
+                        title = doc.displayName.substringBeforeLast(".").ifBlank { "Document" }
+                    )
+                    onOpened()
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isEditorBusy = false,
+                            snackbarMessage = err.message ?: "Failed to open editor"
+                        )
+                    }
+                }
+        }
+    }
+
+    fun openEditorFromScannedPages(onOpened: () -> Unit) {
+        val scans = _uiState.value.scannedPages
+        if (scans.isEmpty()) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isEditorBusy = true) }
+            editorEngine.importFromScannedPages(scans)
+                .onSuccess { pages ->
+                    loadIntoEditor(
+                        newPages = pages,
+                        append = false,
+                        title = "Scan_${SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())}"
+                    )
+                    onOpened()
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isEditorBusy = false,
+                            snackbarMessage = err.message ?: "Failed to open scanned pages"
+                        )
+                    }
+                }
+        }
+    }
+
+    private suspend fun loadIntoEditor(
+        newPages: List<EditablePage>,
+        append: Boolean,
+        title: String
+    ) {
+        val combined = if (append) _uiState.value.editorPages + newPages else newPages
+        val selectedIdx = if (append) (_uiState.value.editorPages.size).coerceAtMost(combined.lastIndex) else 0
+        val newThumbs = _uiState.value.editorThumbnails.toMutableMap()
+        if (!append) newThumbs.clear()
+        newPages.forEach { p ->
+            editorEngine.renderPageThumbnail(p)?.let { bmp -> newThumbs[p.id] = bmp }
+        }
+        val paper = _uiState.value.printOptions.paperSize
+        val layout = _uiState.value.editorLayout
+        val sheetCount = editorEngine.countSheets(combined, paper, layout)
+
+        _uiState.update {
+            it.copy(
+                editorPages = combined,
+                editorDocTitle = title,
+                selectedEditorPageIndex = selectedIdx.coerceAtLeast(0),
+                editorThumbnails = newThumbs,
+                editorSheetCount = sheetCount,
+                editorSheetPreviewIndex = 0,
+                isEditorBusy = false
+            )
+        }
+        refreshEditorPreview()
+    }
+
+    fun selectEditorPage(index: Int) {
+        val pages = _uiState.value.editorPages
+        if (index !in pages.indices) return
+        _uiState.update { it.copy(selectedEditorPageIndex = index, editorShowSheetPreview = false) }
+        refreshEditorPreview()
+    }
+
+    fun moveEditorPage(fromIndex: Int, toIndex: Int) {
+        val pages = _uiState.value.editorPages.toMutableList()
+        if (fromIndex !in pages.indices || toIndex !in pages.indices || fromIndex == toIndex) return
+        val item = pages.removeAt(fromIndex)
+        pages.add(toIndex, item)
+        val currentSelected = _uiState.value.selectedEditorPageIndex
+        val newSelected = when (currentSelected) {
+            fromIndex -> toIndex
+            in (minOf(fromIndex, toIndex)..maxOf(fromIndex, toIndex)) -> {
+                if (fromIndex < toIndex) currentSelected - 1 else currentSelected + 1
+            }
+            else -> currentSelected
+        }
+        _uiState.update {
+            it.copy(editorPages = pages, selectedEditorPageIndex = newSelected)
+        }
+        if (_uiState.value.editorShowSheetPreview) {
+            refreshEditorPreview()
+        }
+    }
+
+    fun duplicateEditorPage(index: Int) {
+        val pages = _uiState.value.editorPages.toMutableList()
+        if (index !in pages.indices) return
+        val original = pages[index]
+        val copy = original.copy(
+            id = UUID.randomUUID().toString(),
+            sourceLabel = "${original.sourceLabel} (Copy)"
+        )
+        pages.add(index + 1, copy)
+        val thumbs = _uiState.value.editorThumbnails.toMutableMap()
+        thumbs[original.id]?.let { thumbs[copy.id] = it }
+        val sheetCount = editorEngine.countSheets(pages, _uiState.value.printOptions.paperSize, _uiState.value.editorLayout)
+        _uiState.update {
+            it.copy(
+                editorPages = pages,
+                selectedEditorPageIndex = index + 1,
+                editorThumbnails = thumbs,
+                editorSheetCount = sheetCount
+            )
+        }
+        refreshEditorPreview()
+    }
+
+    fun deleteEditorPage(index: Int) {
+        val pages = _uiState.value.editorPages.toMutableList()
+        if (index !in pages.indices) return
+        val removed = pages.removeAt(index)
+        val thumbs = _uiState.value.editorThumbnails.toMutableMap().apply { remove(removed.id) }
+        val nextIdx = if (pages.isEmpty()) 0 else index.coerceAtMost(pages.lastIndex)
+        val sheetCount = editorEngine.countSheets(pages, _uiState.value.printOptions.paperSize, _uiState.value.editorLayout)
+        _uiState.update {
+            it.copy(
+                editorPages = pages,
+                selectedEditorPageIndex = nextIdx,
+                editorThumbnails = thumbs,
+                editorSheetCount = sheetCount,
+                editorPagePreview = if (pages.isEmpty()) null else it.editorPagePreview,
+                editorSheetPreview = if (pages.isEmpty()) null else it.editorSheetPreview
+            )
+        }
+        if (pages.isNotEmpty()) refreshEditorPreview()
+    }
+
+    fun clearEditorPages() {
+        _uiState.update {
+            it.copy(
+                editorPages = emptyList(),
+                selectedEditorPageIndex = 0,
+                editorPagePreview = null,
+                editorSheetPreview = null,
+                editorThumbnails = emptyMap(),
+                editorSheetCount = 0
+            )
+        }
+    }
+
+    fun rotateSelectedEditorPage() {
+        updateSelectedEditorPage { page ->
+            page.copy(
+                adjustments = page.adjustments.copy(
+                    rotationDegrees = (page.adjustments.rotationDegrees + 90) % 360
+                )
+            )
+        }
+    }
+
+    fun updateSelectedPageCrop(crop: CropRect) {
+        updateSelectedEditorPage { page ->
+            page.copy(adjustments = page.adjustments.copy(crop = crop.normalized()))
+        }
+    }
+
+    fun autoTrimSelectedPage() {
+        val idx = _uiState.value.selectedEditorPageIndex
+        val page = _uiState.value.editorPages.getOrNull(idx) ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isEditorBusy = true) }
+            val detected = editorEngine.autoDetectCrop(page)
+            _uiState.update { it.copy(isEditorBusy = false) }
+            updateSelectedPageCrop(detected)
+            if (detected.isFullPage) {
+                _uiState.update { it.copy(snackbarMessage = "No extra margins detected") }
+            }
+        }
+    }
+
+    fun updateSelectedPageFilter(filter: CleanupFilter) {
+        updateSelectedEditorPage { page ->
+            page.copy(adjustments = page.adjustments.copy(filter = filter))
+        }
+    }
+
+    fun updateSelectedPageTone(brightness: Float, contrast: Float) {
+        updateSelectedEditorPage { page ->
+            page.copy(
+                adjustments = page.adjustments.copy(
+                    brightness = brightness.coerceIn(-0.5f, 0.5f),
+                    contrast = contrast.coerceIn(0.5f, 2.0f)
+                )
+            )
+        }
+    }
+
+    fun resetSelectedPageAdjustments() {
+        updateSelectedEditorPage { page ->
+            page.copy(adjustments = PageAdjustments())
+        }
+    }
+
+    fun applyFilterToAllPages(filter: CleanupFilter) {
+        val currentPages = _uiState.value.editorPages
+        if (currentPages.isEmpty()) return
+        val updated = currentPages.map { p ->
+            p.copy(adjustments = p.adjustments.copy(filter = filter))
+        }
+        _uiState.update {
+            it.copy(
+                editorPages = updated,
+                snackbarMessage = "Applied ${filter.displayName} to all ${updated.size} page(s)"
+            )
+        }
+        refreshEditorPreview(refreshAllThumbs = true)
+    }
+
+    fun addRedactionBox(rect: CropRect) {
+        val box = AnnotationItem.RedactionBox(
+            id = UUID.randomUUID().toString(),
+            rect = rect.normalized(0.02f)
+        )
+        updateSelectedEditorPage { page ->
+            page.copy(annotations = page.annotations + box)
+        }
+    }
+
+    fun addTextStamp(text: String, colorArgb: Int = 0xFF0F172A.toInt()) {
+        val clean = text.trim()
+        if (clean.isEmpty()) return
+        val stamp = AnnotationItem.TextStamp(
+            id = UUID.randomUUID().toString(),
+            text = clean,
+            x = 0.5f,
+            y = 0.84f,
+            colorArgb = colorArgb
+        )
+        updateSelectedEditorPage { page ->
+            page.copy(annotations = page.annotations + stamp)
+        }
+    }
+
+    fun addSignatureToSelectedPage(
+        strokes: List<List<NormPoint>>,
+        saveAsDefault: Boolean = true
+    ) {
+        if (strokes.isEmpty()) return
+        if (saveAsDefault) {
+            viewModelScope.launch { store.saveSignature(strokes) }
+        }
+        val sig = AnnotationItem.SignatureOverlay(
+            id = UUID.randomUUID().toString(),
+            strokes = strokes,
+            bounds = CropRect(0.56f, 0.74f, 0.92f, 0.90f)
+        )
+        updateSelectedEditorPage { page ->
+            page.copy(annotations = page.annotations + sig)
+        }
+    }
+
+    fun stampSavedSignature() {
+        val sig = _uiState.value.savedSignature
+        if (sig.isEmpty()) return
+        addSignatureToSelectedPage(sig, saveAsDefault = false)
+    }
+
+    fun moveAnnotation(annotationId: String, dxNorm: Float, dyNorm: Float) {
+        updateSelectedEditorPage { page ->
+            val updated = page.annotations.map { item ->
+                if (item.id != annotationId) item
+                else when (item) {
+                    is AnnotationItem.TextStamp -> item.copy(
+                        x = (item.x + dxNorm).coerceIn(0.1f, 0.9f),
+                        y = (item.y + dyNorm).coerceIn(0.06f, 0.94f)
+                    )
+                    is AnnotationItem.RedactionBox -> {
+                        val w = item.rect.width
+                        val h = item.rect.height
+                        val nl = (item.rect.left + dxNorm).coerceIn(0f, 1f - w)
+                        val nt = (item.rect.top + dyNorm).coerceIn(0f, 1f - h)
+                        item.copy(rect = CropRect(nl, nt, nl + w, nt + h))
+                    }
+                    is AnnotationItem.SignatureOverlay -> {
+                        val w = item.bounds.width
+                        val h = item.bounds.height
+                        val nl = (item.bounds.left + dxNorm).coerceIn(0f, 1f - w)
+                        val nt = (item.bounds.top + dyNorm).coerceIn(0f, 1f - h)
+                        item.copy(bounds = CropRect(nl, nt, nl + w, nt + h))
+                    }
+                }
+            }
+            page.copy(annotations = updated)
+        }
+    }
+
+    fun deleteAnnotation(annotationId: String) {
+        updateSelectedEditorPage { page ->
+            page.copy(annotations = page.annotations.filterNot { it.id == annotationId })
+        }
+    }
+
+    fun updateEditorLayout(transform: (LayoutSettings) -> LayoutSettings) {
+        _uiState.update { current ->
+            val nextLayout = transform(current.editorLayout)
+            val sheetCount = editorEngine.countSheets(
+                current.editorPages,
+                current.printOptions.paperSize,
+                nextLayout
+            )
+            current.copy(
+                editorLayout = nextLayout,
+                editorSheetCount = sheetCount,
+                editorSheetPreviewIndex = current.editorSheetPreviewIndex.coerceIn(0, (sheetCount - 1).coerceAtLeast(0))
+            )
+        }
+        if (_uiState.value.editorShowSheetPreview) {
+            refreshEditorPreview()
+        }
+    }
+
+    fun setEditorSheetPreviewMode(showSheet: Boolean) {
+        _uiState.update { it.copy(editorShowSheetPreview = showSheet) }
+        refreshEditorPreview()
+    }
+
+    fun selectEditorSheetIndex(index: Int) {
+        val maxIdx = (_uiState.value.editorSheetCount - 1).coerceAtLeast(0)
+        _uiState.update { it.copy(editorSheetPreviewIndex = index.coerceIn(0, maxIdx)) }
+        refreshEditorPreview()
+    }
+
+    private fun updateSelectedEditorPage(transform: (EditablePage) -> EditablePage) {
+        val idx = _uiState.value.selectedEditorPageIndex
+        val pages = _uiState.value.editorPages.toMutableList()
+        val current = pages.getOrNull(idx) ?: return
+        val updatedPage = transform(current)
+        pages[idx] = updatedPage
+        val sheetCount = editorEngine.countSheets(
+            pages,
+            _uiState.value.printOptions.paperSize,
+            _uiState.value.editorLayout
+        )
+        _uiState.update {
+            it.copy(editorPages = pages, editorSheetCount = sheetCount)
+        }
+        refreshEditorPreview()
+    }
+
+    private fun refreshEditorPreview(refreshAllThumbs: Boolean = false) {
+        editorPreviewJob?.cancel()
+        editorPreviewJob = viewModelScope.launch {
+            val snapshot = _uiState.value
+            val pages = snapshot.editorPages
+            if (pages.isEmpty()) return@launch
+            val idx = snapshot.selectedEditorPageIndex.coerceIn(0, pages.lastIndex)
+            val selectedPage = pages[idx]
+
+            val pagePreview = editorEngine.renderPagePreview(selectedPage, maxDim = 1100)
+            val updatedThumbs = snapshot.editorThumbnails.toMutableMap()
+            if (refreshAllThumbs) {
+                pages.forEach { p ->
+                    editorEngine.renderPageThumbnail(p)?.let { bmp -> updatedThumbs[p.id] = bmp }
+                }
+            } else {
+                editorEngine.renderPageThumbnail(selectedPage)?.let { bmp -> updatedThumbs[selectedPage.id] = bmp }
+            }
+
+            val sheetPreview = if (snapshot.editorShowSheetPreview) {
+                editorEngine.renderSheetPreview(
+                    pages = pages,
+                    paperSize = snapshot.printOptions.paperSize,
+                    layoutSettings = snapshot.editorLayout,
+                    sheetIndex = snapshot.editorSheetPreviewIndex
+                )
+            } else {
+                snapshot.editorSheetPreview
+            }
+
+            _uiState.update {
+                it.copy(
+                    editorPagePreview = pagePreview,
+                    editorThumbnails = updatedThumbs,
+                    editorSheetPreview = sheetPreview
+                )
+            }
+        }
+    }
+
+    fun exportEditorToDownloadsPdf() {
+        val snapshot = _uiState.value
+        if (snapshot.editorPages.isEmpty()) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isEditorBusy = true) }
+            editorEngine.exportComposedPdfFile(
+                pages = snapshot.editorPages,
+                paperSize = snapshot.printOptions.paperSize,
+                layoutSettings = snapshot.editorLayout,
+                baseName = snapshot.editorDocTitle
+            ).onSuccess { pdfFile ->
+                documents.saveToPublicDownloads(pdfFile, "application/pdf")
+                    .onSuccess {
+                        store.addRecentItem(
+                            RecentActivityItem(
+                                id = UUID.randomUUID().toString(),
+                                title = pdfFile.name,
+                                subtitle = "${snapshot.editorSheetCount} sheet(s) · ${snapshot.editorLayout.preset.shortLabel} · Downloads/PlainPrint",
+                                type = RecentItemType.SCAN,
+                                timestampMs = System.currentTimeMillis(),
+                                localUri = documents.shareableUriForFile(pdfFile).toString()
+                            )
+                        )
+                        _uiState.update {
+                            it.copy(
+                                isEditorBusy = false,
+                                snackbarMessage = "Saved ${pdfFile.name} to Downloads/PlainPrint"
+                            )
+                        }
+                    }
+                    .onFailure { err ->
+                        _uiState.update {
+                            it.copy(isEditorBusy = false, snackbarMessage = err.message ?: "Save failed")
+                        }
+                    }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(isEditorBusy = false, snackbarMessage = err.message ?: "Export failed")
+                }
+            }
+        }
+    }
+
+    fun shareEditorPdf() {
+        val snapshot = _uiState.value
+        if (snapshot.editorPages.isEmpty()) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isEditorBusy = true) }
+            editorEngine.exportComposedPdfFile(
+                pages = snapshot.editorPages,
+                paperSize = snapshot.printOptions.paperSize,
+                layoutSettings = snapshot.editorLayout,
+                baseName = snapshot.editorDocTitle
+            ).onSuccess { pdfFile ->
+                _uiState.update { it.copy(isEditorBusy = false) }
+                documents.shareFile(pdfFile, "application/pdf", "Share Prepared PDF")
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(isEditorBusy = false, snackbarMessage = err.message ?: "Share failed")
+                }
+            }
+        }
+    }
+
+    fun applyEditorToPrint(onReadyToPrint: () -> Unit) {
+        val snapshot = _uiState.value
+        if (snapshot.editorPages.isEmpty()) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isEditorBusy = true) }
+            val pdfResult = editorEngine.exportComposedPdfFile(
+                pages = snapshot.editorPages,
+                paperSize = snapshot.printOptions.paperSize,
+                layoutSettings = snapshot.editorLayout,
+                baseName = snapshot.editorDocTitle
+            )
+            val pdfFile = pdfResult.getOrElse { err ->
+                _uiState.update {
+                    it.copy(isEditorBusy = false, snackbarMessage = err.message ?: "Could not prepare PDF")
+                }
+                return@launch
+            }
+            documents.prepareFromPdfFile(pdfFile, "${snapshot.editorDocTitle}.pdf")
+                .onSuccess { doc ->
+                    _uiState.update {
+                        it.copy(
+                            isEditorBusy = false,
+                            printDocument = doc,
+                            printError = null,
+                            pageRangeError = null,
+                            activePrintJob = null,
+                            printOptions = it.printOptions.copy(
+                                jobName = snapshot.editorDocTitle,
+                                pageRangeText = ""
+                            )
+                        )
+                    }
+                    onReadyToPrint()
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(isEditorBusy = false, snackbarMessage = err.message ?: "Failed to load print job")
+                    }
+                }
+        }
+    }
+
     fun consumeSnackbar() {
         _uiState.update { it.copy(snackbarMessage = null) }
     }
@@ -623,6 +1180,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         discoveryJob?.cancel()
         printPollJob?.cancel()
         scanJob?.cancel()
+        editorPreviewJob?.cancel()
         super.onCleared()
     }
 }
