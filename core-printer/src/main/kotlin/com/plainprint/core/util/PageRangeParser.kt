@@ -56,4 +56,29 @@ object PageRangeParser {
 
         return Result.Valid(pages.toList())
     }
+
+    /**
+     * Converts a list of 0-based page indices into a compact human range string
+     * (e.g. [0, 1, 2, 4] -> "1-3, 5"). Returns "" when all pages are included.
+     */
+    fun format(zeroBasedPages: List<Int>, totalPages: Int): String {
+        val clean = zeroBasedPages.filter { it in 0 until totalPages }.distinct().sorted()
+        if (clean.isEmpty() || clean.size == totalPages) return ""
+
+        val ranges = mutableListOf<String>()
+        var start = clean.first()
+        var prev = start
+        for (i in 1 until clean.size) {
+            val curr = clean[i]
+            if (curr == prev + 1) {
+                prev = curr
+            } else {
+                ranges.add(if (start == prev) "${start + 1}" else "${start + 1}-${prev + 1}")
+                start = curr
+                prev = curr
+            }
+        }
+        ranges.add(if (start == prev) "${start + 1}" else "${start + 1}-${prev + 1}")
+        return ranges.joinToString(", ")
+    }
 }

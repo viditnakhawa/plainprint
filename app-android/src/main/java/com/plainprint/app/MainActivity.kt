@@ -291,7 +291,9 @@ private fun PlainPrintApp(viewModel: MainViewModel) {
                 composable(Routes.PRINT) {
                     PrintScreen(
                         state = state,
+                        documents = viewModel.documents,
                         onBack = { navController.popBackStack() },
+                        onOpenPrinters = { navController.navigate(Routes.PRINTERS) },
                         onPickFiles = {
                             pickerTargetIsEditor = false
                             filePicker.launch(arrayOf("application/pdf", "image/*"))
@@ -311,6 +313,8 @@ private fun PlainPrintApp(viewModel: MainViewModel) {
                             }
                         },
                         onUpdateOptions = { viewModel.updatePrintOptions(it) },
+                        onTogglePageIncluded = { viewModel.togglePrintPageIncluded(it) },
+                        onSetPageSelection = { viewModel.setPrintPageSelection(it) },
                         onRefreshPrinter = { viewModel.refreshActivePrinterStatus() },
                         onPrint = { viewModel.submitPrintJob() },
                         onCancelJob = { viewModel.cancelActivePrintJob() }

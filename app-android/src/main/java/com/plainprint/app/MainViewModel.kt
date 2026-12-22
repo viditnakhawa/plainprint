@@ -353,7 +353,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         pageRangeError = null,
                         printOptions = it.printOptions.copy(
                             jobName = doc.displayName.substringBeforeLast(".").ifBlank { "PlainPrint Job" },
-                            pageRangeText = ""
+                            pageRangeText = "",
+                            cropRect = CropRect.FULL,
+                            sourceRotationDegrees = 0,
+                            offsetXMm = 0f,
+                            offsetYMm = 0f
                         )
                     )
                 }
@@ -387,6 +391,46 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             current.copy(printOptions = updated, pageRangeError = rangeErr, printError = null)
+        }
+    }
+
+    fun togglePrintPageIncluded(zeroBasedIndex: Int) {
+        val doc = _uiState.value.printDocument ?: return
+        if (zeroBasedIndex !in 0 until doc.pageCount) return
+        val current = when (val parsed = PageRangeParser.parse(_uiState.value.printOptions.pageRangeText, doc.pageCount)) {
+            is PageRangeParser.Result.Valid -> parsed.zeroBasedPages.toMutableSet()
+            is PageRangeParser.Result.Invalid -> (0 until doc.pageCount).toMutableSet()
+        }
+        if (zeroBasedIndex in current) {
+            if (current.size <= 1) {
+                _uiState.update { it.copy(snackbarMessage = "At least 1 page must stay selected.") }
+                return
+            }
+            current.remove(zeroBasedIndex)
+        } else {
+            current.add(zeroBasedIndex)
+        }
+        val formatted = PageRangeParser.format(current.toList(), doc.pageCount)
+        _uiState.update {
+            it.copy(
+                printOptions = it.printOptions.copy(pageRangeText = formatted),
+                pageRangeError = null,
+                printError = null
+            )
+        }
+    }
+
+    fun setPrintPageSelection(zeroBasedPages: List<Int>) {
+        val doc = _uiState.value.printDocument ?: return
+        val clean = zeroBasedPages.filter { it in 0 until doc.pageCount }.distinct().sorted()
+        if (clean.isEmpty()) return
+        val formatted = PageRangeParser.format(clean, doc.pageCount)
+        _uiState.update {
+            it.copy(
+                printOptions = it.printOptions.copy(pageRangeText = formatted),
+                pageRangeError = null,
+                printError = null
+            )
         }
     }
 
@@ -825,7 +869,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             activePrintJob = null,
                             printOptions = it.printOptions.copy(
                                 jobName = doc.displayName.substringBeforeLast("."),
-                                pageRangeText = ""
+                                pageRangeText = "",
+                                cropRect = CropRect.FULL,
+                                sourceRotationDegrees = 0,
+                                offsetXMm = 0f,
+                                offsetYMm = 0f
                             )
                         )
                     }

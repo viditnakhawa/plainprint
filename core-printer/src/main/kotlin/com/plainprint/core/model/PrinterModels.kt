@@ -200,7 +200,8 @@ data class PrintJobOptions(
     val marginsLinked: Boolean = true,
     val offsetXMm: Float = 0f,
     val offsetYMm: Float = 0f,
-    val sourceRotationDegrees: Int = 0
+    val sourceRotationDegrees: Int = 0,
+    val cropRect: CropRect = CropRect.FULL
 ) {
     val marginMm: Int get() = marginTopMm.toInt()
     val fitToPage: Boolean get() = sizeMode != PrintSizeMode.FILL

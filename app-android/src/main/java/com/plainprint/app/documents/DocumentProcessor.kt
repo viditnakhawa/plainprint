@@ -226,6 +226,7 @@ class DocumentProcessor(private val context: Context) {
                 options.offsetXMm == 0f &&
                 options.offsetYMm == 0f &&
                 (options.sourceRotationDegrees % 360 == 0) &&
+                options.cropRect.isFullPage &&
                 options.orientation == PageOrientation.AUTO
 
             when (targetFormat.lowercase()) {
@@ -278,17 +279,18 @@ class DocumentProcessor(private val context: Context) {
                                     val raw = Bitmap.createBitmap(rw, rh, Bitmap.Config.ARGB_8888)
                                     raw.eraseColor(Color.WHITE)
                                     srcPage.render(raw, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
-                                    val bmp = applyRotationAndRecycle(raw, rot)
+                                    val rotated = applyRotationAndRecycle(raw, rot)
                                     val dpiX = if (rot == 90 || rot == 270) {
-                                        bmp.width.toFloat() / (srcPage.height.toFloat() / 72f)
+                                        rotated.width.toFloat() / (srcPage.height.toFloat() / 72f)
                                     } else {
-                                        bmp.width.toFloat() / (srcPage.width.toFloat() / 72f)
+                                        rotated.width.toFloat() / (srcPage.width.toFloat() / 72f)
                                     }
                                     val dpiY = if (rot == 90 || rot == 270) {
-                                        bmp.height.toFloat() / (srcPage.width.toFloat() / 72f)
+                                        rotated.height.toFloat() / (srcPage.width.toFloat() / 72f)
                                     } else {
-                                        bmp.height.toFloat() / (srcPage.height.toFloat() / 72f)
+                                        rotated.height.toFloat() / (srcPage.height.toFloat() / 72f)
                                     }
+                                    val bmp = cropBitmapIfNeeded(rotated, options.cropRect)
                                     val placement = PrintPlacement.compute(
                                         options = options,
                                         sourceWidthPx = bmp.width,
@@ -315,18 +317,19 @@ class DocumentProcessor(private val context: Context) {
                 val raw = decodeBitmapFromFile(document.file, maxDim = 2600)
                     ?: error("Could not decode image for printing")
                 val rot = ((options.sourceRotationDegrees % 360) + 360) % 360
-                val bmp = applyRotationAndRecycle(raw, rot)
+                val rotated = applyRotationAndRecycle(raw, rot)
+                val effDpiX = if (rot == 90 || rot == 270) {
+                    document.sourceDpiY * (rotated.width.toFloat() / document.sourceHeightPx.coerceAtLeast(1))
+                } else {
+                    document.sourceDpiX * (rotated.width.toFloat() / document.sourceWidthPx.coerceAtLeast(1))
+                }
+                val effDpiY = if (rot == 90 || rot == 270) {
+                    document.sourceDpiX * (rotated.height.toFloat() / document.sourceWidthPx.coerceAtLeast(1))
+                } else {
+                    document.sourceDpiY * (rotated.height.toFloat() / document.sourceHeightPx.coerceAtLeast(1))
+                }
+                val bmp = cropBitmapIfNeeded(rotated, options.cropRect)
                 try {
-                    val effDpiX = if (rot == 90 || rot == 270) {
-                        document.sourceDpiY * (bmp.width.toFloat() / document.sourceHeightPx.coerceAtLeast(1))
-                    } else {
-                        document.sourceDpiX * (bmp.width.toFloat() / document.sourceWidthPx.coerceAtLeast(1))
-                    }
-                    val effDpiY = if (rot == 90 || rot == 270) {
-                        document.sourceDpiX * (bmp.height.toFloat() / document.sourceWidthPx.coerceAtLeast(1))
-                    } else {
-                        document.sourceDpiY * (bmp.height.toFloat() / document.sourceHeightPx.coerceAtLeast(1))
-                    }
                     val placement = PrintPlacement.compute(
                         options = options,
                         sourceWidthPx = bmp.width,
@@ -389,17 +392,18 @@ class DocumentProcessor(private val context: Context) {
                                 val raw = Bitmap.createBitmap(rw, rh, Bitmap.Config.ARGB_8888)
                                 raw.eraseColor(Color.WHITE)
                                 srcPage.render(raw, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
-                                val bmp = applyRotationAndRecycle(raw, rot)
+                                val rotated = applyRotationAndRecycle(raw, rot)
                                 val dpiX = if (rot == 90 || rot == 270) {
-                                    bmp.width.toFloat() / (srcPage.height.toFloat() / 72f)
+                                    rotated.width.toFloat() / (srcPage.height.toFloat() / 72f)
                                 } else {
-                                    bmp.width.toFloat() / (srcPage.width.toFloat() / 72f)
+                                    rotated.width.toFloat() / (srcPage.width.toFloat() / 72f)
                                 }
                                 val dpiY = if (rot == 90 || rot == 270) {
-                                    bmp.height.toFloat() / (srcPage.width.toFloat() / 72f)
+                                    rotated.height.toFloat() / (srcPage.width.toFloat() / 72f)
                                 } else {
-                                    bmp.height.toFloat() / (srcPage.height.toFloat() / 72f)
+                                    rotated.height.toFloat() / (srcPage.height.toFloat() / 72f)
                                 }
+                                val bmp = cropBitmapIfNeeded(rotated, options.cropRect)
                                 val placement = PrintPlacement.compute(
                                     options = options,
                                     sourceWidthPx = bmp.width,
@@ -418,18 +422,19 @@ class DocumentProcessor(private val context: Context) {
                 val raw = decodeBitmapFromFile(document.file, maxDim = 2600)
                     ?: error("Could not decode image for printing")
                 val rot = ((options.sourceRotationDegrees % 360) + 360) % 360
-                val bmp = applyRotationAndRecycle(raw, rot)
+                val rotated = applyRotationAndRecycle(raw, rot)
+                val effDpiX = if (rot == 90 || rot == 270) {
+                    document.sourceDpiY * (rotated.width.toFloat() / document.sourceHeightPx.coerceAtLeast(1))
+                } else {
+                    document.sourceDpiX * (rotated.width.toFloat() / document.sourceWidthPx.coerceAtLeast(1))
+                }
+                val effDpiY = if (rot == 90 || rot == 270) {
+                    document.sourceDpiX * (rotated.height.toFloat() / document.sourceWidthPx.coerceAtLeast(1))
+                } else {
+                    document.sourceDpiY * (rotated.height.toFloat() / document.sourceHeightPx.coerceAtLeast(1))
+                }
+                val bmp = cropBitmapIfNeeded(rotated, options.cropRect)
                 try {
-                    val effDpiX = if (rot == 90 || rot == 270) {
-                        document.sourceDpiY * (bmp.width.toFloat() / document.sourceHeightPx.coerceAtLeast(1))
-                    } else {
-                        document.sourceDpiX * (bmp.width.toFloat() / document.sourceWidthPx.coerceAtLeast(1))
-                    }
-                    val effDpiY = if (rot == 90 || rot == 270) {
-                        document.sourceDpiX * (bmp.height.toFloat() / document.sourceWidthPx.coerceAtLeast(1))
-                    } else {
-                        document.sourceDpiY * (bmp.height.toFloat() / document.sourceHeightPx.coerceAtLeast(1))
-                    }
                     val placement = PrintPlacement.compute(
                         options = options,
                         sourceWidthPx = bmp.width,
@@ -540,13 +545,15 @@ class DocumentProcessor(private val context: Context) {
                     }
                 }
             }
-            bmp = rendered ?: error("Could not render PDF page")
+            val rotated = rendered ?: error("Could not render PDF page")
+            bmp = cropBitmapIfNeeded(rotated, options.cropRect)
             dpiX = dx
             dpiY = dy
         } else {
             val raw = decodeBitmapFromFile(document.file, maxDim = 2600)
                 ?: error("Could not decode image")
-            bmp = applyRotationAndRecycle(raw, rot)
+            val rotated = applyRotationAndRecycle(raw, rot)
+            bmp = cropBitmapIfNeeded(rotated, options.cropRect)
             dpiX = if (rot == 90 || rot == 270) document.sourceDpiY else document.sourceDpiX
             dpiY = if (rot == 90 || rot == 270) document.sourceDpiX else document.sourceDpiY
         }
@@ -1140,6 +1147,60 @@ class DocumentProcessor(private val context: Context) {
         val rotated = rotateBitmapIfNeeded(raw, degrees)
         if (rotated !== raw) raw.recycle()
         return rotated
+    }
+
+    private val pdfRenderLock = Any()
+
+    suspend fun renderPdfPage(file: File, pageIndex: Int, maxWidth: Int = 960): Bitmap? =
+        withContext(Dispatchers.IO) {
+            synchronized(pdfRenderLock) {
+                runCatching {
+                    ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                        PdfRenderer(pfd).use { renderer ->
+                            if (renderer.pageCount == 0 || pageIndex !in 0 until renderer.pageCount) return@runCatching null
+                            renderer.openPage(pageIndex).use { page ->
+                                val scale = maxWidth.toFloat() / page.width.coerceAtLeast(1)
+                                val w = (page.width * scale).toInt().coerceAtLeast(1)
+                                val h = (page.height * scale).toInt().coerceAtLeast(1)
+                                val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                                bmp.eraseColor(Color.WHITE)
+                                page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                                bmp
+                            }
+                        }
+                    }
+                }.getOrNull()
+            }
+        }
+
+    suspend fun pdfPageMetrics(file: File, pageIndex: Int): Pair<Int, Int> =
+        withContext(Dispatchers.IO) {
+            synchronized(pdfRenderLock) {
+                runCatching {
+                    ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                        PdfRenderer(pfd).use { renderer ->
+                            if (renderer.pageCount == 0 || pageIndex !in 0 until renderer.pageCount) {
+                                return@runCatching 595 to 842
+                            }
+                            renderer.openPage(pageIndex).use { page ->
+                                page.width.coerceAtLeast(1) to page.height.coerceAtLeast(1)
+                            }
+                        }
+                    }
+                }.getOrDefault(595 to 842)
+            }
+        }
+
+    private fun cropBitmapIfNeeded(src: Bitmap, crop: CropRect): Bitmap {
+        val norm = crop.normalized(0.05f)
+        if (norm.isFullPage) return src
+        val x = (norm.left * src.width).roundToInt().coerceIn(0, (src.width - 1).coerceAtLeast(0))
+        val y = (norm.top * src.height).roundToInt().coerceIn(0, (src.height - 1).coerceAtLeast(0))
+        val w = (norm.width * src.width).roundToInt().coerceIn(1, (src.width - x).coerceAtLeast(1))
+        val h = (norm.height * src.height).roundToInt().coerceIn(1, (src.height - y).coerceAtLeast(1))
+        val cropped = Bitmap.createBitmap(src, x, y, w, h)
+        if (cropped !== src) src.recycle()
+        return cropped
     }
 
     private fun computeInSampleSize(width: Int, height: Int, maxDim: Int): Int {
