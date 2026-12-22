@@ -324,6 +324,7 @@ private fun PlainPrintApp(viewModel: MainViewModel) {
                         onMoveAnnotation = { id, dx, dy -> viewModel.moveAnnotation(id, dx, dy) },
                         onDeleteAnnotation = { viewModel.deleteAnnotation(it) },
                         onUpdateLayout = { viewModel.updateEditorLayout(it) },
+                        onUpdatePrintOptions = { viewModel.updatePrintOptions(it) },
                         onToggleSheetPreview = { viewModel.setEditorSheetPreviewMode(it) },
                         onSelectSheetIndex = { viewModel.selectEditorSheetIndex(it) },
                         onSavePdf = { viewModel.exportEditorToDownloadsPdf() },

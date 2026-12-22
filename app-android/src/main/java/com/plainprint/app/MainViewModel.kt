@@ -868,7 +868,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             page.copy(
                 adjustments = page.adjustments.copy(
                     brightness = brightness.coerceIn(-0.5f, 0.5f),
-                    contrast = contrast.coerceIn(0.5f, 2.0f)
+                    contrast = contrast.coerceIn(0.2f, 2.0f)
                 )
             )
         }

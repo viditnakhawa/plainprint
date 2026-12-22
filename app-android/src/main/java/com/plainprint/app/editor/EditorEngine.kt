@@ -387,7 +387,7 @@ class EditorEngine(private val context: Context) {
         if (grayscale) {
             cm.setSaturation(0f)
         }
-        val c = contrast.coerceIn(0.5f, 2.0f)
+        val c = contrast.coerceIn(0.2f, 2.0f)
         val b = (brightness.coerceIn(-0.5f, 0.5f)) * 255f
         val t = (1f - c) * 128f + b
         val contrastMatrix = ColorMatrix(
@@ -435,7 +435,7 @@ class EditorEngine(private val context: Context) {
             }
         }
         val blackPt = (35 - brightness * 40f).roundToInt().coerceIn(8, 70)
-        val gain = (255f / (whitePt - blackPt).coerceAtLeast(40)) * contrast.coerceIn(0.8f, 1.8f)
+        val gain = (255f / (whitePt - blackPt).coerceAtLeast(40)) * contrast.coerceIn(0.2f, 2.0f)
 
         for (i in pixels.indices) {
             val px = pixels[i]
