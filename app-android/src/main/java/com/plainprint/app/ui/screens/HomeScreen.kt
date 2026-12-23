@@ -22,7 +22,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -413,7 +415,12 @@ private fun PrinterStatusCard(
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-                        InkLevelsSection(markers)
+                        InkLevelsSection(
+                            markers = markers,
+                            rawMarkerNames = status?.rawMarkerNames.orEmpty(),
+                            rawMarkerLevels = status?.rawMarkerLevels.orEmpty(),
+                            rawMarkerHighLevels = status?.rawMarkerHighLevels.orEmpty()
+                        )
                     }
                 }
             }
@@ -439,13 +446,36 @@ private fun CapabilityPill(label: String) {
 }
 
 @Composable
-private fun InkLevelsSection(markers: List<InkMarker>) {
+private fun InkLevelsSection(
+    markers: List<InkMarker>,
+    rawMarkerNames: List<String>,
+    rawMarkerLevels: List<String>,
+    rawMarkerHighLevels: List<String>
+) {
+    var showRaw by remember { mutableStateOf(false) }
+    val hasCheckTank = markers.any { !it.isKnownPercent }
+
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-            "Ink Levels",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                "Ink Levels",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                if (showRaw) "Hide raw" else "Raw IPP values",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable { showRaw = !showRaw }
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+            )
+        }
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -473,7 +503,8 @@ private fun InkLevelsSection(markers: List<InkMarker>) {
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
                             shortInkLabel(marker.name),
@@ -482,10 +513,12 @@ private fun InkLevelsSection(markers: List<InkMarker>) {
                             maxLines = 1
                         )
                         Text(
-                            if (marker.isKnownPercent) "${marker.levelPercent}%" else "?",
+                            if (marker.isKnownPercent) "${marker.levelPercent}%" else "Check tank",
                             style = MaterialTheme.typography.labelSmall,
                             color = if (marker.isLow) MaterialTheme.colorScheme.error
-                            else MaterialTheme.colorScheme.onSurfaceVariant
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                     LinearProgressIndicator(
@@ -494,8 +527,43 @@ private fun InkLevelsSection(markers: List<InkMarker>) {
                             .fillMaxWidth()
                             .height(8.dp)
                             .clip(CircleShape),
-                        color = barColor,
+                        color = if (marker.isKnownPercent) barColor else MaterialTheme.colorScheme.outlineVariant,
                         trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                    )
+                }
+            }
+        }
+        if (hasCheckTank) {
+            Text(
+                "Printer did not report a verified gauge level for one or more tanks.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        AnimatedVisibility(visible = showRaw) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        "marker-names: ${rawMarkerNames.ifEmpty { listOf("missing") }.joinToString(", ")}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        "marker-levels: ${rawMarkerLevels.ifEmpty { listOf("missing") }.joinToString(", ")}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        "marker-high-levels: ${rawMarkerHighLevels.ifEmpty { listOf("missing") }.joinToString(", ")}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }

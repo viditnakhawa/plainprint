@@ -1372,7 +1372,12 @@ private fun TextStampDialog(
         onDismissRequest = onDismiss,
         title = { Text("Add Text / Date Stamp") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .imePadding(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 OutlinedTextField(
                     value = text,
                     onValueChange = { text = it },

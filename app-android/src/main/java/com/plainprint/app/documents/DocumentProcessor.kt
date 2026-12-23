@@ -245,6 +245,12 @@ class DocumentProcessor(private val context: Context) {
                 }
 
                 "image/jpeg" -> {
+                    require(selectedZeroBasedPages.isNotEmpty()) {
+                        "Select at least one page to print."
+                    }
+                    require(selectedZeroBasedPages.size == 1) {
+                        "This printer only supports JPEG for printing here (no PDF or PWG Raster advertised). JPEG prints one page per job, so select a single page instead of ${selectedZeroBasedPages.size} pages."
+                    }
                     val outFile = File(renderTmpDir, "job_${UUID.randomUUID().toString().take(8)}.jpg")
                     writePlacedJpeg(document, selectedZeroBasedPages.first(), options, capabilities, outFile)
                     BuiltPrintPayload(outFile, "image/jpeg", isTemporary = true)

@@ -106,7 +106,47 @@ class PrintPlacementTest {
             unprintableMarginsMm = UnprintableMarginsMm(5f, 5f, 5f, 5f)
         )
         assertFalse(placement.isOverflowingSheet)
+        assertFalse(placement.showsCropWarning)
         assertTrue(placement.isClippedByMargins)
         assertTrue(placement.hasAnyOverflowWarning)
+    }
+
+    @Test
+    fun `A4 210x297 mm sheet with 210x271_8 mm image does not warn`() {
+        val noHardwareMargin = PrintPlacement.compute(
+            paperSize = PaperSize.A4,
+            orientation = PageOrientation.PORTRAIT,
+            sourceWidthPx = 2100,
+            sourceHeightPx = 2718,
+            sizeMode = PrintSizeMode.FIT,
+            marginTopMm = 0f,
+            marginBottomMm = 0f,
+            marginLeftMm = 0f,
+            marginRightMm = 0f,
+            unprintableMarginsMm = null
+        )
+        assertEquals(210f, noHardwareMargin.sheetWidthMm, 0.01f)
+        assertEquals(297f, noHardwareMargin.sheetHeightMm, 0.01f)
+        assertEquals(210f, noHardwareMargin.imageWidthMm, 0.1f)
+        assertEquals(271.8f, noHardwareMargin.imageHeightMm, 0.1f)
+        assertFalse(noHardwareMargin.isOverflowingSheet)
+        assertFalse(noHardwareMargin.showsCropWarning)
+        assertFalse(noHardwareMargin.isClippedByMargins)
+        assertFalse(noHardwareMargin.hasAnyOverflowWarning)
+
+        val withHardwareMargin = PrintPlacement.compute(
+            paperSize = PaperSize.A4,
+            orientation = PageOrientation.PORTRAIT,
+            sourceWidthPx = 2100,
+            sourceHeightPx = 2718,
+            sizeMode = PrintSizeMode.FIT,
+            marginTopMm = 0f,
+            marginBottomMm = 0f,
+            marginLeftMm = 0f,
+            marginRightMm = 0f,
+            unprintableMarginsMm = UnprintableMarginsMm(3f, 3f, 3f, 3f)
+        )
+        assertFalse(withHardwareMargin.isOverflowingSheet)
+        assertFalse(withHardwareMargin.showsCropWarning)
     }
 }

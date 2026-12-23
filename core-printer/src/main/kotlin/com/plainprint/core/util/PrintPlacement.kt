@@ -54,17 +54,23 @@ data class PrintPlacement(
     val imageWidthFrac: Float get() = imageWidthMm / sheetWidthMm.coerceAtLeast(1f)
     val imageHeightFrac: Float get() = imageHeightMm / sheetHeightMm.coerceAtLeast(1f)
 
+    /** True only when content extends beyond the physical paper edge and will actually be cropped. */
     val isOverflowingSheet: Boolean
         get() = overflowLeftMm > 0.2f ||
             overflowTopMm > 0.2f ||
             overflowRightMm > 0.2f ||
             overflowBottomMm > 0.2f
 
+    /** True when content enters the printer's unprintable margin border (separate from paper-edge overflow). */
     val isClippedByMargins: Boolean
         get() = imageLeftMm < printableLeftMm - 0.2f ||
             imageTopMm < printableTopMm - 0.2f ||
             (imageLeftMm + imageWidthMm) > (printableLeftMm + printableWidthMm) + 0.2f ||
             (imageTopMm + imageHeightMm) > (printableTopMm + printableHeightMm) + 0.2f
+
+    /** True only for paper-edge overflow — unprintable margins must not show "will be cropped". */
+    val showsCropWarning: Boolean
+        get() = isOverflowingSheet
 
     val hasAnyOverflowWarning: Boolean
         get() = isOverflowingSheet || isClippedByMargins

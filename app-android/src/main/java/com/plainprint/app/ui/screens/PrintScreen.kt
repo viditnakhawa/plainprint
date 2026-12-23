@@ -144,7 +144,7 @@ fun PrintScreen(
                                     Spacer(Modifier.width(8.dp))
                                     Text(
                                         if (options.copies > 1) "Print ${options.copies} copies"
-                                        else if (placement?.hasAnyOverflowWarning == true) "Print (Cropped)"
+                                        else if (placement?.isOverflowingSheet == true) "Print (Cropped)"
                                         else "Print",
                                         fontWeight = FontWeight.Bold
                                     )
@@ -417,8 +417,8 @@ fun PrintScreen(
                                 )
                             }
 
-                            // Overflow / unprintable margin warning — never silently shrink!
-                            AnimatedVisibility(visible = placement.hasAnyOverflowWarning) {
+                            // Paper-edge overflow warning — never silently shrink!
+                            AnimatedVisibility(visible = placement.isOverflowingSheet) {
                                 Surface(
                                     shape = RoundedCornerShape(14.dp),
                                     color = colors.errorContainer.copy(alpha = 0.85f),
@@ -436,13 +436,36 @@ fun PrintScreen(
                                             modifier = Modifier.size(18.dp)
                                         )
                                         Text(
-                                            if (placement.isOverflowingSheet) {
-                                                "Image extends past the paper edge and will be cropped (dimmed area). Switch to Fit or lower scale to avoid cutting it off."
-                                            } else {
-                                                "Image enters the printer's unprintable margin area and edges may clip slightly."
-                                            },
+                                            "Image extends past the paper edge and will be cropped (dimmed area). Switch to Fit or lower scale to avoid cutting it off.",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = colors.onErrorContainer
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Separate informational note for unprintable printer margins (not paper-edge overflow)
+                            AnimatedVisibility(visible = !placement.isOverflowingSheet && placement.isClippedByMargins) {
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = colors.surfaceContainerHigh,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            AppIcons.Info,
+                                            contentDescription = null,
+                                            tint = colors.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Text(
+                                            "Content enters the printer's unprintable margin border.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = colors.onSurfaceVariant
                                         )
                                     }
                                 }

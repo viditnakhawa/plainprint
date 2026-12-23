@@ -448,15 +448,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 return@launch
             }
 
+            if (targetFormat.equals("image/jpeg", ignoreCase = true) && selectedPages.size > 1) {
+                _uiState.update {
+                    it.copy(
+                        isPrinting = false,
+                        printError = "This printer only supports JPEG for printing here (no PDF or PWG Raster advertised). JPEG prints one page per job, so select a single page instead of ${selectedPages.size} pages."
+                    )
+                }
+                return@launch
+            }
+
             val payload = documents.buildPrintPayload(
                 document = doc,
                 selectedZeroBasedPages = selectedPages,
                 options = options,
                 capabilities = resolvedCaps,
                 targetFormat = targetFormat
-            ).getOrElse {
+            ).getOrElse { err ->
+                val msg = if (err is IllegalArgumentException && !err.message.isNullOrBlank()) {
+                    err.message!!
+                } else {
+                    "Could not prepare the document for printing. Try a smaller file or Fit mode."
+                }
                 _uiState.update {
-                    it.copy(isPrinting = false, printError = "Could not prepare the document for printing. Try a smaller file or Fit mode.")
+                    it.copy(isPrinting = false, printError = msg)
                 }
                 return@launch
             }

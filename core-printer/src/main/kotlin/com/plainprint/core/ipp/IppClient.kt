@@ -48,6 +48,7 @@ class IppClient(
                             "marker-names",
                             "marker-levels",
                             "marker-low-levels",
+                            "marker-high-levels",
                             "marker-colors",
                             "marker-types",
                             "media-supported",
@@ -320,22 +321,31 @@ class IppClient(
             val makeAndModel = attrs["printer-make-and-model"]?.firstString
             val firmware = attrs["printer-firmware-string-version"]?.firstString
 
-            val markerNames = attrs["marker-names"]?.allStrings ?: emptyList()
-            val markerLevels = attrs["marker-levels"]?.allInts ?: emptyList()
-            val markerLowLevels = attrs["marker-low-levels"]?.allInts ?: emptyList()
+            val markerNamesAttr = attrs["marker-names"]
+            val markerLevelsAttr = attrs["marker-levels"]
+            val markerLowLevelsAttr = attrs["marker-low-levels"]
+            val markerHighLevelsAttr = attrs["marker-high-levels"]
+            val markerNames = markerNamesAttr?.allStrings ?: emptyList()
             val markerColors = attrs["marker-colors"]?.allStrings ?: emptyList()
             val markerTypes = attrs["marker-types"]?.allStrings ?: emptyList()
 
             val markers = markerNames.mapIndexed { index, name ->
                 val rawColor = markerColors.getOrNull(index)
+                val rawLevel = markerLevelsAttr?.values?.getOrNull(index)?.asIntOrNull()
+                val rawLow = markerLowLevelsAttr?.values?.getOrNull(index)?.asIntOrNull()
+                val rawHigh = markerHighLevelsAttr?.values?.getOrNull(index)?.asIntOrNull()
                 InkMarker(
                     name = name,
-                    levelPercent = markerLevels.getOrElse(index) { -1 },
-                    lowLevelThreshold = markerLowLevels.getOrElse(index) { 15 }.coerceAtLeast(1),
+                    levelPercent = rawLevel ?: -1,
+                    lowLevelThreshold = rawLow?.coerceAtLeast(1) ?: 15,
                     colorHex = normalizeMarkerColor(name, rawColor),
-                    supplyType = markerTypes.getOrElse(index) { "ink" }
+                    supplyType = markerTypes.getOrElse(index) { "ink" },
+                    highLevel = rawHigh
                 )
             }
+            val rawMarkerNames = rawAttrValues(markerNamesAttr)
+            val rawMarkerLevels = rawAttrValues(markerLevelsAttr)
+            val rawMarkerHighLevels = rawAttrValues(markerHighLevelsAttr)
 
             val mediaRaw = attrs["media-supported"]?.allStrings ?: emptyList()
             val parsedMedia = mediaRaw.mapNotNull { PaperSize.fromIppName(it) }
@@ -450,8 +460,26 @@ class IppClient(
                     pwgColorTypes = pwgTypes,
                     pwgSheetBack = pwgSheetBack,
                     unprintableMarginsMm = unprintable
-                )
+                ),
+                rawMarkerNames = rawMarkerNames,
+                rawMarkerLevels = rawMarkerLevels,
+                rawMarkerHighLevels = rawMarkerHighLevels
             )
+        }
+
+        private fun rawAttrValues(attr: IppAttribute?): List<String> {
+            if (attr == null) return emptyList()
+            return attr.values.map { value ->
+                value.asStringOrNull() ?: when (value) {
+                    is IppValue.RawVal -> when (value.tag) {
+                        IppTag.UNKNOWN -> "unknown"
+                        IppTag.UNSUPPORTED -> "unsupported"
+                        IppTag.NO_VALUE -> "no-value"
+                        else -> "raw(0x${value.tag.toInt().and(0xFF).toString(16)})"
+                    }
+                    else -> value.toString()
+                }
+            }
         }
 
         private fun normalizeMarkerColor(name: String, rawColor: String?): String {

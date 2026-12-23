@@ -51,13 +51,22 @@ enum class PrinterState {
 
 data class InkMarker(
     val name: String,
-    val levelPercent: Int, // 0..100, or -1 if unknown / -2 unsupported / -3 ok-some-remaining
+    val levelPercent: Int, // 0..100 (or 0..highLevel), or -1 if unknown / -2 unsupported / -3 ok-some-remaining
     val lowLevelThreshold: Int = 15,
     val colorHex: String? = null,
-    val supplyType: String = "ink"
+    val supplyType: String = "ink",
+    val highLevel: Int? = null
 ) {
-    val isKnownPercent: Boolean get() = levelPercent in 0..100
-    val isLow: Boolean get() = isKnownPercent && levelPercent <= lowLevelThreshold
+    /** True when the printer returned a likely placeholder instead of a real gauge reading. */
+    val isPlaceholderReading: Boolean
+        get() = (levelPercent == 100 && (highLevel == null || highLevel <= 0)) ||
+            (highLevel != null && highLevel > 0 && levelPercent > highLevel)
+
+    val isKnownPercent: Boolean
+        get() = levelPercent in 0..100 && !isPlaceholderReading
+
+    val isLow: Boolean
+        get() = isKnownPercent && levelPercent <= lowLevelThreshold
 }
 
 data class PaperSize(
@@ -174,7 +183,10 @@ data class PrinterStatus(
     val firmwareInfo: String?,
     val markers: List<InkMarker>,
     val capabilities: PrinterCapabilities,
-    val checkedAtEpochMs: Long = System.currentTimeMillis()
+    val checkedAtEpochMs: Long = System.currentTimeMillis(),
+    val rawMarkerNames: List<String> = emptyList(),
+    val rawMarkerLevels: List<String> = emptyList(),
+    val rawMarkerHighLevels: List<String> = emptyList()
 )
 
 data class PrintJobOptions(

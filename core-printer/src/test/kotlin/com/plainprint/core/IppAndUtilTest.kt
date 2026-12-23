@@ -227,4 +227,47 @@ class IppAndUtilTest {
         assertFalse(LanHttpClientFactory.isLocalLanHost("example.com"))
         assertFalse(LanHttpClientFactory.isLocalLanHost("8.8.8.8"))
     }
+
+    @Test
+    fun `InkMarker flags placeholder 100 without marker-high-levels`() = runTest {
+        val responseMsg = IppMessage(operationOrStatus = 0x0000, requestId = 2).apply {
+            printerAttributes["printer-state"] = IppAttribute("printer-state", mutableListOf(IppValue.EnumVal(3)))
+            printerAttributes["marker-names"] = IppAttribute(
+                "marker-names",
+                mutableListOf(
+                    IppValue.StringVal(IppTag.NAME_WITHOUT_LANGUAGE, "Black"),
+                    IppValue.StringVal(IppTag.NAME_WITHOUT_LANGUAGE, "Cyan")
+                )
+            )
+            printerAttributes["marker-levels"] = IppAttribute(
+                "marker-levels",
+                mutableListOf(IppValue.IntVal(100), IppValue.IntVal(-1))
+            )
+        }
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .addHeader("Content-Type", "application/ipp")
+                .setBody(Buffer().write(IppCodec.encode(responseMsg)))
+        )
+        val printer = DiscoveredPrinter(
+            id = "hp-750-raw",
+            name = "HP Smart Tank 750",
+            host = server.hostName,
+            ipAddress = server.hostName,
+            ippPort = server.port,
+            ippPath = "/ipp/print"
+        )
+        val status = IppClient().getPrinterStatus(printer).getOrThrow()
+        assertTrue(status.markers[0].isPlaceholderReading)
+        assertFalse(status.markers[0].isKnownPercent)
+        assertFalse(status.markers[1].isKnownPercent)
+        assertEquals(listOf("Black", "Cyan"), status.rawMarkerNames)
+        assertEquals(listOf("100", "-1"), status.rawMarkerLevels)
+        assertEquals(emptyList<String>(), status.rawMarkerHighLevels)
+
+        val verified = InkMarker(name = "Black", levelPercent = 100, highLevel = 100)
+        assertFalse(verified.isPlaceholderReading)
+        assertTrue(verified.isKnownPercent)
+    }
 }
